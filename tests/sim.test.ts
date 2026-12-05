@@ -44,7 +44,7 @@ describe('determinism', () => {
 
 describe('survival rules', () => {
   it('people starve when nothing grows', () => {
-    const sim = Simulation.create({ ...small, seed: 3, growthMult: 0 });
+    const sim = Simulation.create({ ...small, seed: 3, growthMult: 0, animalDensity: 0 }); // no plants and no game to hunt
     sim.s.world.food.fill(0);
     const limit = Math.ceil((1 / DEFAULT_CONFIG.hungerRate + 1 / DEFAULT_CONFIG.starveDamage) * 1.5);
     run(sim, limit);

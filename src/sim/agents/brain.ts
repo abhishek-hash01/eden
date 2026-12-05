@@ -7,6 +7,8 @@ import { ageYears, canConceive, cheb, closeKin, eligible, getRel } from './relat
 import { pickHutSite, storeCap } from '../systems/structures';
 import { fieldNeed, findField } from '../systems/farming';
 import { seasonOf } from '../systems/vegetation';
+import { findPrey } from '../systems/animals';
+import type { Animal } from '../core/state';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -156,6 +158,7 @@ export function decide(sim: Simulation, a: Agent) {
   }
   let foodTarget = -1;
   let noFoodSeen = false;
+  let foodWant = 0;
   if (a.invFood < carry - 0.05) {
     const wantInv = Math.min(carry, carry * (0.3 + 0.7 * g[G.Industry]) + dependents * 3 * g[G.Nurture]);
     let hoard = clamp01((wantInv - a.invFood) / wantInv) * 0.4;
@@ -164,11 +167,19 @@ export function decide(sim: Simulation, a: Agent) {
       hoard = Math.max(hoard, clamp01((sw - home.food) / sw) * (0.2 + 0.3 * g[G.Industry]));
     }
     const fs = Math.max(uH * 1.15, hoard * comfort);
+    foodWant = fs;
     if (fs > 0.05) {
       foodTarget = findFood(sim, a, sight);
       if (foodTarget >= 0) sc[Act.Forage] = fs;
       else { noFoodSeen = true; if (uH > 0.3) a.forageFail++; }
     }
+  }
+
+  // --- the hunt: worth it for the fast and the well equipped, or when there is nothing to gather ---
+  let prey: Animal | undefined;
+  if (!isChild && foodWant > 0.05 && s.animals.length > 0 && a.invFood < carry - 1) {
+    prey = findPrey(sim, a.x, a.y, sight + 3);
+    if (prey) sc[Act.Hunt] = (foodWant * (0.65 + 0.5 * g[G.Speed] + (a.know & 4 ? 0.25 : 0))) / (1 + 0.025 * cheb(a.x, a.y, prey.x, prey.y));
   }
 
   // --- rest ---
@@ -239,6 +250,7 @@ export function decide(sim: Simulation, a: Agent) {
     if (best === Act.Sleep || best === Act.Build || best === Act.Migrate || best === Act.Deposit || best === Act.Drink || best === Act.Wander || best === Act.Sow) return;
     if (best === Act.Forage && world.food[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.GatherWood && world.wood[a.ty * W + a.tx] >= 0.3) return;
+    if (best === Act.Hunt && sim.animalById.has(a.targetId)) return;
   }
 
   switch (best) {
@@ -282,6 +294,9 @@ export function decide(sim: Simulation, a: Agent) {
       break;
     case Act.Sow:
       setAction(sim, a, Act.Sow, sowTarget, -1, 600);
+      break;
+    case Act.Hunt:
+      setAction(sim, a, Act.Hunt, prey!.y * W + prey!.x, prey!.id, 600);
       break;
     case Act.Follow:
       setAction(sim, a, Act.Follow, carer!.y * W + carer!.x, carer!.id, 600);

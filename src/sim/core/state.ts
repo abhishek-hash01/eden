@@ -19,9 +19,10 @@ export const enum Act {
   Follow = 13,
   Player = 14,
   Sow = 15,
+  Hunt = 16,
 }
-export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field'];
-export const ACT_COUNT = 16;
+export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting'];
+export const ACT_COUNT = 17;
 
 export interface Relation { id: number; a: number } // affinity -1..1
 export interface Memory { t: number; k: string; id?: number; s?: string }
@@ -71,6 +72,9 @@ export interface Agent {
   skillBuild: number;
   know: number; // bitmask of what this person knows how to do (see agents/knowledge.ts)
 }
+
+/** A wild grazing animal. */
+export interface Animal { id: number; x: number; y: number; fat: number; born: number; alive: boolean }
 
 /** Permanent record of everyone who ever lived (genealogy). */
 export interface Person {
@@ -140,6 +144,8 @@ export interface YearStats {
   meanAge: number;
   know: number[]; // living people who hold each kind of knowledge
   fields: number;
+  animals: number;
+  hunted: number;
 }
 
 export interface Counters {
@@ -160,6 +166,9 @@ export interface Counters {
   knowers: number[]; // living people who hold each kind of knowledge
   common: number; // bitmask: knowledge already recorded as held by half the world
   fields: number; // tiles under cultivation
+  nextAnimal: number;
+  hunted: number; // animals killed by hunters this year
+  animalStarved: number; // animals starved this year
 }
 
 export interface SimState {
@@ -170,6 +179,7 @@ export interface SimState {
   agents: Agent[];
   people: Map<number, Person>;
   structures: Structure[];
+  animals: Animal[];
   settlements: Settlement[];
   events: SimEvent[];
   history: YearStats[];

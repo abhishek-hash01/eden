@@ -25,6 +25,9 @@ export class Renderer {
   private sprites: Sprites;
   private agents: Float32Array = new Float32Array(0);
   private n = 0;
+  private animals: Float32Array = new Float32Array(0);
+  private na = 0;
+  private apos = new Map<number, { x: number; y: number; tick: number; flip: boolean }>();
   private pos = new Map<number, { x: number; y: number; tick: number; moving: boolean }>();
   private frameNo = 0;
   private structs: StructView[] = [];
@@ -99,6 +102,8 @@ export class Renderer {
   setFrame(m: FrameMsg) {
     this.agents = m.agents;
     this.n = m.n;
+    this.animals = m.animals;
+    this.na = m.na;
     this.frameNo++;
     this.season = m.stats.season;
     this.tod = m.stats.tod;
@@ -233,9 +238,43 @@ export class Renderer {
       else ctx.drawImage(this.sprites.huts, tribeIndex(s.settlement) * HUT, 0, HUT, HUT, sx, sy, Math.round(hutPx), Math.round(hutPx));
     }
 
+    // Wild animals: small grazers, drawn straight from their positions in the simulation.
+    const lerpK = 1 - Math.exp(-dt * Math.min(60, Math.max(7, this.tps * 1.4)));
+    const an = this.animals;
+    if (z >= 0.55) {
+      const u = Math.max(1, Math.round(z));
+      for (let k = 0; k < this.na; k++) {
+        const id = an[k * 3], x = an[k * 3 + 1], y = an[k * 3 + 2];
+        let p = this.apos.get(id);
+        if (!p) { p = { x, y, tick: this.frameNo, flip: (id & 1) === 1 }; this.apos.set(id, p); }
+        else {
+          const dx = x - p.x, dy = y - p.y;
+          if (dx > 4 || dx < -4 || dy > 4 || dy < -4) { p.x = x; p.y = y; }
+          else { p.x += dx * lerpK; p.y += dy * lerpK; }
+          if (dx > 0.05) p.flip = false; else if (dx < -0.05) p.flip = true;
+          p.tick = this.frameNo;
+        }
+        if (p.x < tx0 || p.x > tx1 || p.y < ty0 || p.y > ty1) continue;
+        const px = Math.round((p.x + 0.5 + (((id * 5) % 5) - 2) * 0.12) * TS * z + ox), py = Math.round((p.y + 0.6 + (((id * 3) % 5) - 2) * 0.1) * TS * z + oy);
+        if (z < 1.6) { ctx.fillStyle = '#e8d9b0'; ctx.fillRect(px - 1, py - 1, 2, 2); continue; }
+        const f = p.flip ? -1 : 1;
+        ctx.fillStyle = 'rgba(20,30,20,0.3)';
+        ctx.fillRect(px - 2 * u, py + u, 4 * u, u);
+        ctx.fillStyle = '#b08a5a';
+        ctx.fillRect(px - 2 * u, py - 2 * u, 4 * u, 2 * u); // body
+        ctx.fillStyle = '#8f6c43';
+        ctx.fillRect(px - 2 * u, py, u, u); // legs
+        ctx.fillRect(px + u, py, u, u);
+        ctx.fillStyle = '#c9a676';
+        ctx.fillRect(f > 0 ? px + 2 * u : px - 3 * u, py - 3 * u, u, 2 * u); // neck and head
+        ctx.fillStyle = '#f2ead6';
+        ctx.fillRect(f > 0 ? px - 3 * u : px + 2 * u, py - 2 * u, u, u); // tail
+      }
+      if (this.apos.size > this.na * 2 + 200) for (const [id, p] of this.apos) if (p.tick !== this.frameNo) this.apos.delete(id);
+    }
+
     // People.
     const a = this.agents;
-    const lerpK = 1 - Math.exp(-dt * Math.min(60, Math.max(7, this.tps * 1.4)));
     const frame = Math.floor(this.time * 7) & 1;
     const dots = z < 1.6;
     const order: number[] = [];

@@ -1,6 +1,7 @@
 import { ticksPerYear } from '../core/config';
 import { rint, rnd } from '../core/rng';
 import type { Simulation } from '../sim';
+import { spawnAnimal } from './animals';
 import type { SimEvent } from '../core/state';
 import { randomGenome } from '../agents/genome';
 import { addRel, cheb } from '../agents/relations';
@@ -13,6 +14,7 @@ import { MortalDo, mortalAct, possess, release } from './mortal';
 /** Every way the player can touch the world. Commands are the only entry point, so a command log replays a timeline. */
 export type Command =
   | { type: 'spawn'; x: number; y: number; n: number }
+  | { type: 'herd'; x: number; y: number; n: number }
   | { type: 'bless'; x: number; y: number; r: number }
   | { type: 'rain'; x: number; y: number; r: number }
   | { type: 'smite'; x: number; y: number; r: number }
@@ -101,6 +103,21 @@ export function applyCommand(sim: Simulation, cmd: Command) {
       }
       for (const i of made) for (const j of made) if (i !== j) addRel(sim.byId.get(i)!, j, 0.12);
       if (made.length) { seen('spawn', 2); sim.ev({ t: s.tick, type: 'divine', s: 'spawn', x: cmd.x, y: cmd.y, n: made.length }); }
+      break;
+    }
+    case 'herd': {
+      let made = 0;
+      for (let k = 0; k < cmd.n; k++) {
+        for (let tries = 0; tries < 12; tries++) {
+          const x = cmd.x + rint(s.rng, 5) - 2, y = cmd.y + rint(s.rng, 5) - 2;
+          if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1 || MOVE_COST[world.biome[y * w + x]] === 0) continue;
+          spawnAnimal(sim, x, y, 0.7, s.tick - Math.round(rnd(s.rng) * 3 * ticksPerYear(s.cfg)));
+          made++;
+          break;
+        }
+      }
+      sim.rebuildAnimalGrid();
+      if (made) { seen('herd', 2); quiet(sim, { t: s.tick, type: 'divine', s: 'herd', x: cmd.x, y: cmd.y, n: made }); }
       break;
     }
     case 'bless': {

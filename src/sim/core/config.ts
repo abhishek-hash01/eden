@@ -78,6 +78,21 @@ export interface SimConfig {
   fieldsPerHousehold: number;
   storageMult: number; // hut store size for those who know how to keep food
   toolsMult: number; // harvest and wood-cutting speed with tools
+
+  // wild animals
+  animalDensity: number; // founding animals per fertile tile
+  animalStep: number; // ticks between an animal's moves
+  animalGraze: number; // most food eaten per move
+  animalStubble: number; // food a grazer leaves on a tile
+  animalMetab: number; // fat burned per move
+  animalGain: number; // fat gained per unit of food
+  animalBreedFat: number;
+  animalBreedChance: number; // per move, when fat enough
+  animalMaxAge: number; // years
+  maxAnimals: number; // safety limit only
+  meatValue: number; // food from a fat animal
+  huntBase: number; // chance a strike lands, before speed and tools
+  huntPatience: number; // ticks before a hunter gives up the chase
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
@@ -149,6 +164,20 @@ export const DEFAULT_CONFIG: SimConfig = {
   fieldsPerHousehold: 8,
   storageMult: 3,
   toolsMult: 1.4,
+
+  animalDensity: 0.004,
+  animalStep: 4,
+  animalGraze: 0.22,
+  animalStubble: 0.45,
+  animalMetab: 0.012,
+  animalGain: 0.16,
+  animalBreedFat: 0.8,
+  animalBreedChance: 0.008,
+  animalMaxAge: 12,
+  maxAnimals: 5000,
+  meatValue: 5,
+  huntBase: 0.3,
+  huntPatience: 60,
 };
 
 export const ticksPerYear = (c: SimConfig) => c.ticksPerDay * c.daysPerYear;

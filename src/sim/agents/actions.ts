@@ -6,6 +6,7 @@ import { G, carryOf, conceiveChance, extraStepChance, harvestRate } from './geno
 import { addRel, ageYears, canConceive, cheb, closeKin, eligible, getRel } from './relations';
 import { buildHut, joinHome, storeCap } from '../systems/structures';
 import { canSow } from '../systems/farming';
+import { killAnimal } from '../systems/animals';
 import { K, teach, tryDiscover } from './knowledge';
 import { addMem } from './memory';
 
@@ -242,6 +243,27 @@ export function execute(sim: Simulation, a: Agent) {
         if (!(s.c.firsts & 16)) { s.c.firsts |= 16; s.events.push({ t: s.tick, type: 'first', s: 'field', a: a.id, an: a.name, x: a.x, y: a.y }); }
         done(sim, a);
       }
+      break;
+    }
+    case Act.Hunt: {
+      const t = sim.animalById.get(a.targetId);
+      if (!t || ++a.work > cfg.huntPatience) { done(sim, a); break; }
+      if (cheb(a.x, a.y, t.x, t.y) <= 1) {
+        if (rnd(s.rng) < cfg.huntBase + 0.3 * a.genes[G.Speed] + (a.know & 4 ? 0.2 : 0)) {
+          // The meat is what the animal had put on from grazing; what cannot be carried is left.
+          const meat = cfg.meatValue * (0.4 + 0.6 * t.fat);
+          killAnimal(sim, t);
+          s.c.hunted++;
+          a.invFood += Math.max(0, Math.min(meat, carryOf(cfg, a.genes) - a.invFood));
+          a.forageFail = 0;
+          if (!(s.c.firsts & 32)) { s.c.firsts |= 32; s.events.push({ t: s.tick, type: 'first', s: 'hunt', a: a.id, an: a.name, x: a.x, y: a.y }); }
+          if (a.full < 0.5) eatFromInventory(sim, a);
+          done(sim, a);
+        } else a.moveCd = 1; // a miss costs a moment
+        break;
+      }
+      if (a.tx !== t.x || a.ty !== t.y) { a.tx = t.x; a.ty = t.y; if (a.work % 5 === 0) a.path.length = 0; }
+      arrive(sim, a, 1);
       break;
     }
     case Act.Follow: {

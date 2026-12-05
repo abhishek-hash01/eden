@@ -7,12 +7,13 @@ import { Renderer } from './render/renderer';
 import type { FrameStats, FromWorker, ToWorker } from './worker/protocol';
 import { SaveMeta, decodeState, deleteSave, encodeState, getSave, listSaves, putSave } from './save';
 
-export type Tool = 'inspect' | 'spawn' | 'bless' | 'rain' | 'smite' | 'heal' | 'raise' | 'lower';
+export type Tool = 'inspect' | 'spawn' | 'herd' | 'bless' | 'rain' | 'smite' | 'heal' | 'raise' | 'lower';
 
 export interface ToolDef { id: Tool; glyph: string; name: string; hint: string; r: number; drag: boolean; color: string }
 export const TOOLS: ToolDef[] = [
   { id: 'inspect', glyph: '◎', name: 'Observe', hint: 'Click a person to inspect. Drag to move the view.', r: 0, drag: false, color: '#ffffff' },
   { id: 'spawn', glyph: '✦', name: 'Create life', hint: 'Places six adults with random genes.', r: 2, drag: false, color: '#ffecaa' },
+  { id: 'herd', glyph: '♞', name: 'Create herd', hint: 'Places eight wild grazers. They eat the land people forage, and can be hunted.', r: 2, drag: false, color: '#e8d9b0' },
   { id: 'bless', glyph: '❀', name: 'Bless land', hint: 'Raises moisture and fertility for good. Drylands turn green.', r: 5, drag: true, color: '#96ffa0' },
   { id: 'rain', glyph: '☂', name: 'Rain', hint: 'Regrows food on the land at once.', r: 7, drag: true, color: '#82beff' },
   { id: 'heal', glyph: '✚', name: 'Heal', hint: 'Restores health, hunger and thirst of everyone in the circle.', r: 4, drag: false, color: '#ffaad2' },
@@ -34,7 +35,7 @@ export function describe(e: SimEvent): string {
   switch (e.type) {
     case 'first':
       return e.s === 'birth' ? `${e.an} is born: the first child of this world.` : e.s === 'death' ? `${e.an} is the first to die, of ${e.bn}, aged ${e.n}.`
-        : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : e.s === 'field' ? `${e.an} puts seed in the ground: the first sown field.` : `${e.an} raises the first hut.`;
+        : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : e.s === 'field' ? `${e.an} puts seed in the ground: the first sown field.` : e.s === 'hunt' ? `${e.an} brings down a wild animal: the first hunt.` : `${e.an} raises the first hut.`;
     case 'founded': return `The settlement of ${e.s} is founded.`;
     case 'abandoned': return `${e.s} lies abandoned. At its height ${e.n} lived there.`;
     case 'merged': return `${e.s} and ${e.bn} have grown together. They are one settlement now, called ${e.bn}.`;
@@ -46,7 +47,7 @@ export function describe(e: SimEvent): string {
     case 'possess': return `A god walks the earth as ${e.an}.`;
     case 'release': return `The god departs from ${e.an}.`;
     case 'divine':
-      return e.s === 'spawn' ? `${e.n} people step out of nothing.` : e.s === 'smite' ? `Lightning from a clear sky${e.n ? ` kills ${e.n}` : ''}.`
+      return e.s === 'spawn' ? `${e.n} people step out of nothing.` : e.s === 'herd' ? 'A herd of animals appears where there was none.' : e.s === 'smite' ? `Lightning from a clear sky${e.n ? ` kills ${e.n}` : ''}.`
         : e.s === 'bless' ? 'The land is blessed and turns green.' : e.s === 'heal' ? `${e.n} are made whole by an unseen hand.` : e.s === 'rain' ? 'Rain falls out of season.'
         : e.s === 'raise' ? 'The land itself rises.' : 'The land sinks beneath the water.';
     case 'birth': return `${e.an} is born to ${e.bn}.`;
@@ -59,6 +60,7 @@ export function describe(e: SimEvent): string {
       return e.n === 0 ? `${e.an} discovers ${what}. No one alive knew it.` : `${e.an} works out alone ${what}.`;
     }
     case 'lost': return `${e.an} dies, and the knowledge of ${KNOW[e.s ?? ''] ?? e.s} dies with them. No one alive remembers it.`;
+    case 'herdsgone': return 'The last of the wild herds is dead.';
     case 'common': return `Half the world now knows ${KNOW[e.s ?? ''] ?? e.s}.`;
   }
   return '';
@@ -284,6 +286,7 @@ export class Game {
     const def = this.toolDef();
     switch (this.tool) {
       case 'spawn': this.command({ type: 'spawn', x, y, n: 6 }); break;
+      case 'herd': this.command({ type: 'herd', x, y, n: 8 }); break;
       case 'bless': this.command({ type: 'bless', x, y, r: def.r }); break;
       case 'rain': this.command({ type: 'rain', x, y, r: def.r }); break;
       case 'smite': this.command({ type: 'smite', x, y, r: def.r }); break;
@@ -343,14 +346,14 @@ export class Game {
       if (k === '=' || k === '+') { this.setSpeed(this.speed + 1); return; }
       if (k === '-') { this.setSpeed(this.speed - 1); return; }
       if (this.mortalId >= 0) {
-        const map: Record<string, MortalDo> = { e: 'gather', q: 'drink', r: 'rest', f: 'eat', t: 'talk', g: 'mate', b: 'build', x: 'store', c: 'sow' };
+        const map: Record<string, MortalDo> = { e: 'gather', q: 'drink', r: 'rest', f: 'eat', t: 'talk', g: 'mate', b: 'build', x: 'store', c: 'sow', h: 'hunt' };
         if (k === 'escape') this.release();
         else if (map[k] && !e.repeat) this.mortal(map[k]);
         return;
       }
       if (k === 'escape') { if (this.tool !== 'inspect') this.setTool('inspect'); else this.select(-1); }
       else if (k === 'f') this.toggleFollow();
-      else if (k >= '1' && k <= '8') this.setTool(TOOLS[Number(k) - 1].id);
+      else if (k >= '1' && k <= '9') this.setTool(TOOLS[Number(k) - 1].id);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
     window.addEventListener('blur', () => this.keys.clear());

@@ -38,7 +38,7 @@ function People({ game, list, years }: { game: Game; list: PersonRef[]; years?: 
 }
 
 const MIRACLE: Record<string, string> = {
-  spawn: 'Saw people step out of nothing', smite: 'Saw lightning fall from a clear sky', bless: 'Saw barren land turn green', rain: 'Saw rain come from nowhere',
+  spawn: 'Saw people step out of nothing', herd: 'Saw animals appear from empty air', smite: 'Saw lightning fall from a clear sky', bless: 'Saw barren land turn green', rain: 'Saw rain come from nowhere',
   heal: 'Saw the sick made whole by no hand', raise: 'Saw the earth rise', lower: 'Saw the land sink into the sea',
 };
 const KNOW: Record<string, string> = { farming: 'farming', storage: 'how to store food', tools: 'toolmaking' };
@@ -179,6 +179,7 @@ function MortalBar({ game, d }: { game: Game; d: InspectData }) {
         <Btn k="G" on={c.canMate} act={() => game.mortal('mate')}>{c.partnerNear ? 'Lie with partner' : 'Partner not near'}</Btn>
         <Btn k="B" on={c.canBuild} act={() => game.mortal('build')}>Build a hut</Btn>
         <Btn k="X" on={c.atHome} act={() => game.mortal('store')}>{d.invFood > 0.5 ? 'Store food' : 'Take food'}</Btn>
+        <Btn k="H" on={c.prey} act={() => game.mortal('hunt')}>{c.prey ? 'Hunt the animal nearby' : 'No prey near'}</Btn>
         {c.farmer && <Btn k="C" on={c.canSow} act={() => game.mortal('sow')}>{c.field ? 'Already a field' : 'Sow a field (1 food)'}</Btn>}
         <button class="mbtn leave" onClick={() => game.release()}><span class="key">Esc</span>Return to the heavens</button>
       </div>
@@ -337,6 +338,13 @@ export function App({ game }: { game: Game }) {
                 <span class="glyph">{t.glyph}</span><span class="tool-name">{t.name}</span><span class="key">{i + 1}</span>
               </button>
             ))}
+            {s && (s.animals > 0 || s.hunted > 0) && (
+              <div class="knowbox">
+                <div class="knowhead">The wild</div>
+                <div class="kv"><span>Grazing animals</span><span>{s.animals}</span></div>
+                <div class="kv"><span>Hunted this year</span><span>{s.hunted}</span></div>
+              </div>
+            )}
             {s && (s.fields > 0 || s.know.some((n) => n > 0)) && (
               <div class="knowbox" title="Living people who hold each kind of knowledge. It exists only in their heads: if they all die, it is gone.">
                 <div class="knowhead">What people know</div>
@@ -363,7 +371,7 @@ export function App({ game }: { game: Game }) {
       {panel === 'timelines' && <Timelines game={game} onClose={() => setPanel('')} />}
       {panel === 'new' && <NewWorld game={game} onClose={() => setPanel('')} />}
       {game.notice && <div class="notice">{game.notice}</div>}
-      {!mortal && <div class="keys muted">seed {game.seed} · Wheel zoom · drag or WASD move · Space pause · − / = speed · 1–8 powers · Esc cancel</div>}
+      {!mortal && <div class="keys muted">seed {game.seed} · Wheel zoom · drag or WASD move · Space pause · − / = speed · 1–9 powers · Esc cancel</div>}
     </div>
   );
 }

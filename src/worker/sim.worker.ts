@@ -64,14 +64,16 @@ function postFrame() {
   if (now - lastLayers > 900) { lastLayers = now; postLayers(); }
   const buf = new Float32Array(s.agents.length * AGENT_STRIDE);
   const n = sim.writeAgents(buf);
+  const abuf = new Float32Array(s.animals.length * 3);
+  const na = sim.writeAnimals(abuf);
   const cfg = s.cfg;
   const day = Math.floor(s.tick / cfg.ticksPerDay);
   const msg: FrameMsg = {
-    t: 'frame', tick: s.tick, n, agents: buf,
+    t: 'frame', tick: s.tick, n, agents: buf, animals: abuf, na,
     stats: {
       pop: s.agents.length, year: Math.floor(s.tick / ticksPerYear(cfg)), day: day % cfg.daysPerYear, season: seasonOf(cfg, s.tick),
       tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths, seed: cfg.seed,
-      know: s.c.knowers.slice(), fields: s.c.fields,
+      know: s.c.knowers.slice(), fields: s.c.fields, animals: s.animals.length, hunted: s.c.hunted,
     },
     possessed: s.possessed,
     fresh,
@@ -86,7 +88,7 @@ function postFrame() {
     msg.settlements = s.settlements.filter((v) => v.ended < 0);
   }
   if (inspectId >= 0 && (inspectDirty || now - lastInspect > 180)) { lastInspect = now; inspectDirty = false; sim.rebuildGrid(); msg.inspect = sim.inspect(inspectId); }
-  ctx.postMessage(msg, [buf.buffer]);
+  ctx.postMessage(msg, [buf.buffer, abuf.buffer]);
 }
 
 function loop() {

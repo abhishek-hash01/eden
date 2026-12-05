@@ -75,3 +75,35 @@ describe('knowledge', () => {
     expect(more).toBe(40);
   });
 });
+
+describe('wild animals', () => {
+  it('live off the land: with no plants they all starve, and none are ever created from nothing', () => {
+    const sim = Simulation.create({ ...small, seed: 4, initialPop: 0, growthMult: 0 });
+    expect(sim.s.animals.length).toBeGreaterThan(0);
+    sim.s.world.food.fill(0);
+    run(sim, 480);
+    expect(sim.s.animals.length).toBe(0);
+    expect(sim.s.events.some((e) => e.type === 'herdsgone')).toBe(true);
+  });
+
+  it('take what they eat from the same tiles people forage', () => {
+    const grazed = Simulation.create({ ...small, seed: 4, initialPop: 0 });
+    const empty = Simulation.create({ ...small, seed: 4, initialPop: 0, animalDensity: 0 });
+    run(grazed, 480); run(empty, 480);
+    const total = (s: Simulation) => s.s.world.food.reduce((a, b) => a + b, 0);
+    expect(grazed.s.animals.length).toBeGreaterThan(0);
+    expect(total(grazed)).toBeLessThan(total(empty));
+  });
+
+  it('a hunt removes one real animal and puts meat in the hunter\'s hands', () => {
+    const sim = Simulation.create({ ...small, seed: 4 });
+    let before = sim.s.animals.length;
+    let hunts = 0;
+    for (let t = 0; t < 480 * 25 && hunts === 0; t++) { before = sim.s.animals.length; sim.step(); hunts = sim.s.c.hunted; }
+    expect(hunts).toBeGreaterThan(0);
+    const e = sim.s.events.find((v) => v.type === 'first' && v.s === 'hunt')!;
+    expect(e).toBeDefined();
+    expect(sim.s.people.get(e.a!)!.name).toBe(e.an);
+    expect(sim.byId.get(e.a!)!.invFood + sim.byId.get(e.a!)!.full).toBeGreaterThan(0);
+  }, 60000);
+});

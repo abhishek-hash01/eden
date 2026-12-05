@@ -1,6 +1,7 @@
 import { DEFAULT_CONFIG, SimConfig, ticksPerYear } from './core/config';
 import { rint, rnd, seedRng } from './core/rng';
-import { ACT_COUNT, ACT_NAMES, Act, Agent, Person, SimEvent, SimState, Structure, YearStats } from './core/state';
+import { ACT_COUNT, ACT_NAMES, Act, Agent, Animal, Person, SimEvent, SimState, Structure, YearStats } from './core/state';
+import { findPrey, seedAnimals, stepAnimals } from './systems/animals';
 import { GENE_COUNT, lifespanYears, maturityYears, randomGenome } from './agents/genome';
 import { personName } from './agents/names';
 import { decide } from './agents/brain';
@@ -63,7 +64,7 @@ export interface InspectData {
   knows: string[];
   controlled: boolean;
   /** What the person could do right where they stand (drives the Mortal Mode action bar). */
-  ctx: { canDrink: boolean; tileFood: number; tileWood: number; near: string; partnerNear: boolean; canMate: boolean; canBuild: boolean; atHome: boolean; woodCost: number; canSow: boolean; farmer: boolean; field: boolean };
+  ctx: { canDrink: boolean; tileFood: number; tileWood: number; near: string; partnerNear: boolean; canMate: boolean; canBuild: boolean; atHome: boolean; woodCost: number; canSow: boolean; farmer: boolean; field: boolean; prey: boolean };
 }
 
 export class Simulation {
@@ -72,6 +73,9 @@ export class Simulation {
   structById = new Map<number, Structure>();
   pf: Pathfinder;
   landSize = new Uint32Array(65536);
+  animalById = new Map<number, Animal>();
+  anyDeadAnimal = false;
+  private agrid: Animal[][] = [];
   private grid: Agent[][] = [];
   private gw: number;
   private gh: number;
@@ -84,15 +88,18 @@ export class Simulation {
     state.cfg = { ...DEFAULT_CONFIG, ...state.cfg };
     if (!state.world.farm) state.world.farm = new Int32Array(w * h);
     if (!state.c.knowers) { state.c.knowers = [0, 0, 0]; state.c.common = 0; state.c.fields = 0; }
+    if (!state.animals) { state.animals = []; state.c.nextAnimal = 1; state.c.hunted = 0; state.c.animalStarved = 0; }
     for (const a of state.agents) { if (a.know === undefined) a.know = 0; while (a.scores.length < ACT_COUNT) a.scores.push(0); }
     this.pf = new Pathfinder(w * h);
     this.gw = Math.ceil(w / CELL);
     this.gh = Math.ceil(h / CELL);
-    for (let i = 0; i < this.gw * this.gh; i++) this.grid.push([]);
+    for (let i = 0; i < this.gw * this.gh; i++) { this.grid.push([]); this.agrid.push([]); }
+    for (const an of state.animals) this.animalById.set(an.id, an);
     for (const a of state.agents) this.byId.set(a.id, a);
     for (const st of state.structures) this.structById.set(st.id, st);
     this.recountLand();
     this.rebuildGrid();
+    this.rebuildAnimalGrid();
   }
 
   static create(partial: Partial<SimConfig> = {}): Simulation {
@@ -105,17 +112,19 @@ export class Simulation {
       agents: [],
       people: new Map(),
       structures: [],
+      animals: [],
       settlements: [],
       events: [],
       history: [],
       c: {
         nextAgent: 1, nextStruct: 1, nextSettlement: 1, births: 0, deaths: 0, starved: 0, thirst: 0, oldAge: 0, exposure: 0, other: 0,
-        structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0, knowers: [0, 0, 0], common: 0, fields: 0,
+        structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0, knowers: [0, 0, 0], common: 0, fields: 0, nextAnimal: 1, hunted: 0, animalStarved: 0,
       },
       possessed: -1,
     };
     const sim = new Simulation(state);
     sim.seedPopulation();
+    seedAnimals(sim);
     return sim;
   }
 
@@ -140,6 +149,30 @@ export class Simulation {
     for (let gy = gy0; gy <= gy1; gy++) {
       for (let gx = gx0; gx <= gx1; gx++) {
         const cell = this.grid[gy * this.gw + gx];
+        for (let k = 0; k < cell.length; k++) {
+          const a = cell[k];
+          if (!a.alive) continue;
+          const dx = a.x - x, dy = a.y - y;
+          if (dx <= r && dx >= -r && dy <= r && dy >= -r) fn(a);
+        }
+      }
+    }
+  }
+
+  rebuildAnimalGrid() {
+    const grid = this.agrid;
+    for (let i = 0; i < grid.length; i++) grid[i].length = 0;
+    const gw = this.gw;
+    for (const an of this.s.animals) if (an.alive) grid[((an.y / CELL) | 0) * gw + ((an.x / CELL) | 0)].push(an);
+  }
+
+  /** Visit living animals within Chebyshev distance r of (x, y). */
+  nearAnimals(x: number, y: number, r: number, fn: (a: Animal) => void) {
+    const gx0 = Math.max(0, ((x - r) / CELL) | 0), gx1 = Math.min(this.gw - 1, ((x + r) / CELL) | 0);
+    const gy0 = Math.max(0, ((y - r) / CELL) | 0), gy1 = Math.min(this.gh - 1, ((y + r) / CELL) | 0);
+    for (let gy = gy0; gy <= gy1; gy++) {
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const cell = this.agrid[gy * this.gw + gx];
         for (let k = 0; k < cell.length; k++) {
           const a = cell[k];
           if (!a.alive) continue;
@@ -307,6 +340,7 @@ export class Simulation {
       execute(this, a);
     }
     this.compact();
+    stepAnimals(this);
     if (tick % 100 === 0) updateSettlements(this);
     if (tick % tpy === 0) this.yearEnd();
   }
@@ -328,7 +362,7 @@ export class Simulation {
       year: Math.floor(s.tick / ticksPerYear(s.cfg)), pop, births: c.births, deaths: c.deaths,
       starved: c.starved, thirst: c.thirst, oldAge: c.oldAge, exposure: c.exposure, other: c.other,
       huts: s.structures.length, settlements: s.settlements.filter((v) => v.ended < 0).length, meanGenes: mean, meanAge: ageSum / n,
-      know: c.knowers.slice(), fields: c.fields,
+      know: c.knowers.slice(), fields: c.fields, animals: s.animals.length, hunted: c.hunted,
     };
     s.history.push(ys);
     // Chronicle entries derived from the year's real numbers.
@@ -341,6 +375,7 @@ export class Simulation {
       if (pop >= 20 && c.knowers[k] * 2 >= pop && !(c.common & (1 << k))) { c.common |= 1 << k; this.ev({ t: s.tick, type: 'common', s: ['farming', 'storage', 'tools'][k], n: c.knowers[k] }); }
     }
     c.births = c.deaths = c.starved = c.thirst = c.oldAge = c.exposure = c.other = 0;
+    c.hunted = c.animalStarved = 0;
     // Keep the event log bounded: old routine events go first.
     if (s.events.length > 40000) {
       const cut = s.events.length - 20000;
@@ -411,7 +446,7 @@ export class Simulation {
         ...base, alive: false, age: (p.died - p.born) / ticksPerYear(cfg), cause: p.cause, x: -1, y: -1, biome: '',
         full: 0, water: 0, energy: 0, health: 0, social: 0, invFood: 0, invWood: 0, act: 0, actName: '', scores: [],
         pregnantDays: -1, partner: null, relations: [], memories: [], home: null, skillForage: 0, skillBuild: 0, knows: [], controlled: false,
-        ctx: { canDrink: false, tileFood: 0, tileWood: 0, near: '', partnerNear: false, canMate: false, canBuild: false, atHome: false, woodCost: cfg.hutWoodCost, canSow: false, farmer: false, field: false },
+        ctx: { canDrink: false, tileFood: 0, tileWood: 0, near: '', partnerNear: false, canMate: false, canBuild: false, atHome: false, woodCost: cfg.hutWoodCost, canSow: false, farmer: false, field: false, prey: false },
       };
     }
     const world = s.world;
@@ -452,6 +487,7 @@ export class Simulation {
         canDrink: world.waterDist[here] === 0, tileFood: world.food[here], tileWood: world.wood[here], near, partnerNear,
         canMate: partnerNear && canConceive(cfg, a, partner!, s.tick), canBuild: buildable && a.invWood >= cfg.hutWoodCost,
         atHome: a.home >= 0 && world.struct[here] === a.home, woodCost: cfg.hutWoodCost,
+        prey: findPrey(this, a.x, a.y, 3) !== undefined,
         farmer: (a.know & 1) === 1, field: world.farm[here] !== 0, canSow: (a.know & 1) === 1 && a.invFood >= cfg.sowSeed && canSow(world, cfg, here),
       },
     };
@@ -480,6 +516,13 @@ export class Simulation {
     return o / 9;
   }
 
+  /** Packs living animals into buf (stride 3: id, x, y). Returns the count written. */
+  writeAnimals(buf: Float32Array): number {
+    let o = 0;
+    for (const an of this.s.animals) { if (o + 3 > buf.length) break; buf[o++] = an.id; buf[o++] = an.x; buf[o++] = an.y; }
+    return o / 3;
+  }
+
   /** Order-sensitive digest of the whole simulation state, for determinism tests. */
   hash(): number {
     const s = this.s;
@@ -498,6 +541,8 @@ export class Simulation {
     mix(fs * 100);
     mix(s.structures.length);
     mix(s.c.fields);
+    mix(s.animals.length);
+    for (const an of s.animals) { mix(an.x); mix(an.y); mix(an.fat * 1e6); }
     mix(s.people.size);
     return h >>> 0;
   }

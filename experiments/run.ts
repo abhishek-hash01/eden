@@ -38,7 +38,7 @@ function viability() {
       if (y === 1) founders = s.s.people.size - h.births;
       peak = Math.max(peak, h.pop); min = Math.min(min, h.pop);
       starved += h.starved; thirst += h.thirst; old += h.oldAge; expo += h.exposure;
-      if (flag('verbose') && (y % 10 === 0 || y <= 5)) console.log(`   y${pad(y, 4)} pop ${pad(h.pop, 5)} births ${pad(h.births, 4)} deaths ${pad(h.deaths, 4)} (st ${h.starved} th ${h.thirst} old ${h.oldAge} ex ${h.exposure}) huts ${h.huts} settl ${h.settlements} age ${h.meanAge.toFixed(1)}`);
+      if (flag('verbose') && (y % 10 === 0 || y <= 5)) console.log(`   y${pad(y, 4)} pop ${pad(h.pop, 5)} births ${pad(h.births, 4)} deaths ${pad(h.deaths, 4)} (st ${h.starved} th ${h.thirst} old ${h.oldAge} ex ${h.exposure}) huts ${h.huts} settl ${h.settlements} age ${h.meanAge.toFixed(1)} animals ${h.animals} hunted ${h.hunted} know ${h.know.join('/')} fields ${h.fields}`);
     });
     const ms = (performance.now() - t0) / Math.max(1, sim.s.history.length);
     const pop = sim.s.agents.length;

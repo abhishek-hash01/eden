@@ -45,6 +45,8 @@ export interface FrameStats {
   seed: number;
   know: number[]; // living people who hold each kind of knowledge (farming, storage, tools)
   fields: number;
+  animals: number;
+  hunted: number; // so far this year
 }
 
 /** Per-agent stride in FrameMsg.agents. */
@@ -55,6 +57,9 @@ export interface FrameMsg {
   tick: number;
   n: number;
   agents: Float32Array;
+  /** Wild animals, stride 3: id, x, y. */
+  animals: Float32Array;
+  na: number;
   structs?: StructView[];
   settlements?: Settlement[];
   stats: FrameStats;

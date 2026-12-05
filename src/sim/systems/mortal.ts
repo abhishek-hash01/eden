@@ -3,8 +3,9 @@ import type { Simulation } from '../sim';
 import { ageYears, cheb } from '../agents/relations';
 import { Biome, MOVE_COST } from '../world/world';
 import { canSow } from './farming';
+import { findPrey } from './animals';
 
-export type MortalDo = 'move' | 'gather' | 'drink' | 'rest' | 'eat' | 'talk' | 'mate' | 'build' | 'store' | 'sow';
+export type MortalDo = 'move' | 'gather' | 'drink' | 'rest' | 'eat' | 'talk' | 'mate' | 'build' | 'store' | 'sow' | 'hunt';
 
 /**
  * Mortal Mode. The player replaces the utility brain as the source of decisions for one person;
@@ -87,6 +88,11 @@ export function mortalAct(sim: Simulation, what: MortalDo, dx = 0, dy = 0) {
     case 'sow':
       if (a.know & 1 && a.invFood >= s.cfg.sowSeed && canSow(world, s.cfg, here)) setHere(Act.Sow);
       break;
+    case 'hunt': {
+      const prey = findPrey(sim, a.x, a.y, 3);
+      if (prey) { setHere(Act.Hunt, prey.id); a.tx = prey.x; a.ty = prey.y; }
+      break;
+    }
     case 'store':
       if (a.home >= 0 && world.struct[here] === a.home) setHere(a.invFood > 0.5 ? Act.Deposit : Act.FetchFood);
       break;
