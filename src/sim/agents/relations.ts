@@ -38,7 +38,7 @@ export const isAdult = (cfg: SimConfig, a: Agent, tick: number) => ageYears(cfg,
 
 /** Could these two become partners? */
 export function eligible(cfg: SimConfig, a: Agent, b: Agent, tick: number): boolean {
-  if (a.sex === b.sex || a.partner >= 0 || b.partner >= 0 || closeKin(a, b)) return false;
+  if (a.sex === b.sex || a.partner >= 0 || b.partner >= 0 || a.master >= 0 || b.master >= 0 || closeKin(a, b)) return false; // no one held captive is free to pair
   const aa = ageYears(cfg, a, tick);
   const ab = ageYears(cfg, b, tick);
   return aa >= maturityYears(cfg, a.genes) && ab >= maturityYears(cfg, b.genes) && aa < cfg.fertileEnd + 8 && ab < cfg.fertileEnd + 8;

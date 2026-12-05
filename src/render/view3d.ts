@@ -105,6 +105,21 @@ const HUTM: number[] = [];
 box(HUTM, -0.42, -0.35, -0.42, 0.42, 0.5, 0.42, 1);
 pyramid(HUTM, 0.5, 1.05, 0.6, 0);
 box(HUTM, -0.1, 0, 0.42, 0.1, 0.32, 0.45, 2);
+/** A long gabled roof: two slopes meeting at a ridge along x, and the two ends. */
+function gable(out: number[], x0: number, x1: number, y0: number, y1: number, half: number, part: number) {
+  const A = [x0, y0, -half], B = [x1, y0, -half], C = [x1, y0, half], D = [x0, y0, half], R0 = [x0, y1, 0], R1 = [x1, y1, 0];
+  for (const t of [[A, B, R1], [A, R1, R0], [C, D, R0], [C, R0, R1], [D, A, R0], [B, C, R1]]) for (const p of t) out.push(p[0], p[1], p[2], part);
+}
+const HALLM: number[] = [];
+box(HALLM, -0.8, -0.35, -0.48, 0.8, 0.62, 0.48, 1);
+gable(HALLM, -0.95, 0.95, 0.62, 1.3, 0.68, 0);
+box(HALLM, -0.13, 0, 0.48, 0.13, 0.4, 0.51, 2);
+// One tile of palisade: four posts of two heights, so a row of them reads as stakes from any side.
+const STAKEM: number[] = [];
+box(STAKEM, -0.5, -0.4, -0.5, 0, 0.8, 0, 1);
+box(STAKEM, 0, -0.4, -0.5, 0.5, 0.68, 0, 0);
+box(STAKEM, -0.5, -0.4, 0, 0, 0.68, 0.5, 0);
+box(STAKEM, 0, -0.4, 0, 0.5, 0.8, 0.5, 1);
 const PERSON: number[] = [];
 box(PERSON, -0.17, 0, -0.11, 0.17, 0.52, 0.11, 0);
 box(PERSON, -0.13, 0.52, -0.12, 0.13, 0.76, 0.12, 1);
@@ -146,6 +161,9 @@ export class View3D {
   private cols = new Uint8Array(0);
   private trees: Prop;
   private huts: Prop;
+  private halls: Prop;
+  private stakes: Prop;
+  private wallsFor: unknown = null;
   private people: Prop;
   private beasts: Prop;
   private tribeRgb: V3[] = [];
@@ -171,6 +189,8 @@ export class View3D {
     this.water = compile(gl, WATER_VS, WATER_FS);
     this.trees = this.makeProp(TREE);
     this.huts = this.makeProp(HUTM);
+    this.halls = this.makeProp(HALLM);
+    this.stakes = this.makeProp(STAKEM);
     this.people = this.makeProp(PERSON);
     this.beasts = this.makeProp(BEAST);
     // Settlement colours, read back from the same CSS colours the 2D sprites use.
@@ -366,15 +386,35 @@ export class View3D {
     this.upload(this.trees, gl.DYNAMIC_DRAW);
   }
 
+  /** The palisades, tile by tile from the simulation's wall layer: full stakes where they stand, a peg where one is only marked out. */
+  private buildWalls() {
+    const v = this.host.view;
+    this.stakes.n = 0;
+    if (!v) return;
+    const dark: V3 = [0.36, 0.26, 0.15], light: V3 = [0.47, 0.35, 0.21], peg: V3 = [0.86, 0.78, 0.6];
+    for (const k of this.host.walls) {
+      const i = k >> 2, kind = k & 3;
+      if (kind === 3) continue; // a gate is the gap itself
+      const x = (i % v.w) + 0.5, z = ((i / v.w) | 0) + 0.5;
+      if (kind === 1) this.put(this.stakes, x, this.heightAt(x, z), z, 1, dark, light, light);
+      else this.put(this.stakes, x, this.heightAt(x, z), z, 0.22, peg, peg, peg);
+    }
+    this.upload(this.stakes, this.gl.DYNAMIC_DRAW);
+  }
+
   private buildHuts() {
     this.huts.n = 0;
+    this.halls.n = 0;
     const thatch: V3 = [0.8, 0.67, 0.36], wall: V3 = [0.54, 0.42, 0.27], door: V3 = [1, 0.82, 0.45];
     for (const s of this.host.structs) {
       const t = this.tribeRgb[tribeIndex(s.settlement)] ?? thatch;
       const roof: V3 = s.settlement < 0 ? thatch : [thatch[0] * 0.5 + t[0] * 0.5, thatch[1] * 0.5 + t[1] * 0.5, thatch[2] * 0.5 + t[2] * 0.5];
-      this.put(this.huts, s.x + 0.5, this.heightAt(s.x + 0.5, s.y + 0.5), s.y + 0.5, 1.15, roof, wall, door);
+      // A hall being raised is drawn small and bare; a house is the hut drawn larger.
+      if (s.kind === 2) this.put(this.halls, s.x + 0.5, this.heightAt(s.x + 0.5, s.y + 0.5), s.y + 0.5, s.raising ? 0.6 : 1.25, s.raising ? wall : roof, wall, s.raising ? wall : door);
+      else this.put(this.huts, s.x + 0.5, this.heightAt(s.x + 0.5, s.y + 0.5), s.y + 0.5, s.kind === 1 ? 1.55 : 1.15, roof, wall, door);
     }
     this.upload(this.huts, this.gl.DYNAMIC_DRAW);
+    this.upload(this.halls, this.gl.DYNAMIC_DRAW);
   }
 
   // ---------- camera ----------
@@ -519,7 +559,8 @@ export class View3D {
 
     if (this.builtFor !== v.elev) { this.buildTerrain(); this.builtFor = v.elev; this.layersFor = null; this.structsFor = null; }
     if (this.layersFor !== v.food || this.seasonFor !== h.season) { this.buildSurface(); this.layersFor = v.food; this.seasonFor = h.season; }
-    if (this.structsFor !== h.structs) { this.buildHuts(); this.structsFor = h.structs; }
+    if (this.structsFor !== h.structs) { this.buildHuts(); this.structsFor = h.structs; this.wallsFor = null; }
+    if (this.wallsFor !== h.walls) { this.buildWalls(); this.wallsFor = h.walls; }
 
     // Smooth movement between simulation frames, exactly as the 2D view does.
     const lerpK = 1 - Math.exp(-dt * Math.min(60, Math.max(7, h.tps * 1.4)));
@@ -585,7 +626,9 @@ export class View3D {
     // People and animals are drawn a little larger from far away, so a village still reads as people.
     const grow = Math.min(2.4, Math.max(1, this.dist / 60));
     this.drawProp(this.trees, 1, 0);
+    this.drawProp(this.stakes, 1, 0);
     this.drawProp(this.huts, Math.min(1.8, Math.max(1, this.dist / 110)), this.light.night);
+    this.drawProp(this.halls, Math.min(1.8, Math.max(1, this.dist / 110)), this.light.night);
     this.upload(this.people, gl.STREAM_DRAW);
     this.drawProp(this.people, grow, 0);
     this.upload(this.beasts, gl.STREAM_DRAW);
@@ -633,6 +676,9 @@ export class View3D {
       if (m.flags & 2) { o.fillStyle = '#ffe08a'; o.fillRect(s[0] - u / 2, s[1] - u * (m.flags & 1 ? 2.6 : 1.2), u, u * 1.8); }
       if (m.flags & 4) { o.fillStyle = '#ff5a4a'; o.fillRect(s[0] - u * 1.5, s[1] - u * 0.5, u * 3, u); o.fillRect(s[0] - u * 0.5, s[1] - u * 1.5, u, u * 3); }
       if (m.flags & 8) { o.strokeStyle = '#ffe08a'; o.lineWidth = Math.max(1.5 * dpr, u * 0.45); o.beginPath(); o.ellipse(s[0], s[1] - u * 1.4, u * 1.9, u * 0.75, 0, 0, Math.PI * 2); o.stroke(); }
+      // Leads a settlement: a pale band with three points. Held captive: a grey bar.
+      if (m.flags & 32) { o.fillStyle = '#f2f4fa'; o.fillRect(s[0] - u * 1.3, s[1] - u * 0.2, u * 2.6, u * 0.5); for (const k of [-1.3, -0.25, 0.8]) o.fillRect(s[0] + u * k, s[1] - u * 0.8, u * 0.5, u * 0.6); }
+      if (m.flags & 16) { o.fillStyle = '#a3a5ae'; o.fillRect(s[0] - u * 1.3, s[1] + u * 0.7, u * 2.6, u * 0.45); }
     }
     // Effects of god powers and life events.
     for (let i = h.effects.length - 1; i >= 0; i--) {

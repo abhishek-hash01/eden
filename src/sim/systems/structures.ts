@@ -6,12 +6,16 @@ import type { Simulation } from '../sim';
 import { placeName } from '../agents/names';
 import { addMem } from '../agents/memory';
 import { cheb, isAdult } from '../agents/relations';
+import { rebuildWars } from './conflict';
+import { passWalls, updateRule } from './society';
 
 /** How much food a hut can keep. It holds more if someone living there owns something good for storing food. */
 export function storeCap(sim: Simulation, st: Structure): number {
+  const cfg = sim.s.cfg;
+  if (st.kind === 2) return cfg.hallStore;
   let best = 0;
   for (const id of st.owners) { const o = sim.byId.get(id); if (o && o.bonus[5] > best) best = o.bonus[5]; } // U.Store
-  return sim.s.cfg.hutStore * (1 + sim.s.cfg.useStore * best);
+  return cfg.hutStore * (st.kind === 1 ? cfg.houseStore : 1) * (1 + cfg.useStore * best);
 }
 
 const BUILDABLE = (b: number) => b === Biome.Grass || b === Biome.Forest || b === Biome.Dry || b === Biome.Sand || b === Biome.Tundra;
@@ -22,7 +26,7 @@ const BUILDABLE = (b: number) => b === Biome.Grass || b === Biome.Forest || b ==
  */
 export function pickHutSite(sim: Simulation, a: Agent): number {
   const s = sim.s;
-  const { w, h, biome, struct, waterDist, landId } = s.world;
+  const { w, h, biome, struct, waterDist, landId, wall } = s.world;
   let ax = a.x, ay = a.y;
   const parentHome = a.home >= 0 ? sim.structById.get(a.home) : undefined;
   if (parentHome && cheb(a.x, a.y, parentHome.x, parentHome.y) <= 25) { ax = parentHome.x; ay = parentHome.y; }
@@ -38,7 +42,7 @@ export function pickHutSite(sim: Simulation, a: Agent): number {
   for (let y = Math.max(1, ay - R); y <= Math.min(h - 2, ay + R); y++) {
     for (let x = Math.max(1, ax - R); x <= Math.min(w - 2, ax + R); x++) {
       const j = y * w + x;
-      if (struct[j] !== -1 || landId[j] !== land || !BUILDABLE(biome[j])) continue;
+      if (struct[j] !== -1 || wall[j] !== 0 || landId[j] !== land || !BUILDABLE(biome[j])) continue; // never on the line of a palisade or in a gate
       let near = 0;
       let touching = 0;
       for (let dy = -3; dy <= 3; dy++) {
@@ -60,7 +64,7 @@ export function buildHut(sim: Simulation, a: Agent, tile: number) {
   const s = sim.s;
   const world = s.world;
   const owners = [a.id];
-  const hut: Structure = { id: s.c.nextStruct++, kind: 0, x: tile % world.w, y: (tile / world.w) | 0, owners, food: 0, built: s.tick, settlement: -1, emptySince: -1 };
+  const hut: Structure = { id: s.c.nextStruct++, kind: 0, x: tile % world.w, y: (tile / world.w) | 0, owners, food: 0, built: s.tick, settlement: -1, emptySince: -1, need: 0 };
   s.structures.push(hut);
   sim.structById.set(hut.id, hut);
   world.struct[tile] = hut.id;
@@ -134,9 +138,13 @@ export function updateSettlements(sim: Simulation) {
     list.push(a);
   }
   // Empty huts fall into ruin after a year; orphaned huts pass to the eldest adult resident.
+  // A hall is nobody's home: it stands as long as the settlement that raised it does.
+  const alive = new Set<number>();
+  for (const set of s.settlements) if (set.ended < 0) alive.add(set.id);
   for (let k = s.structures.length - 1; k >= 0; k--) {
     const st = s.structures[k];
     const res = residents.get(st.id);
+    if (st.kind === 2 && alive.has(st.settlement)) { st.emptySince = -1; continue; }
     if (!res) {
       if (st.emptySince < 0) st.emptySince = tick;
       else if (tick - st.emptySince > ticksPerYear(cfg)) removeStructure(sim, st);
@@ -145,7 +153,7 @@ export function updateSettlements(sim: Simulation) {
     st.emptySince = -1;
     if (st.owners.length === 0) {
       let heir: Agent | undefined;
-      for (const r of res) if (isAdult(cfg, r, tick) && (!heir || r.born < heir.born)) heir = r;
+      for (const r of res) if (r.master < 0 && isAdult(cfg, r, tick) && (!heir || r.born < heir.born)) heir = r;
       if (heir) {
         st.owners.push(heir.id);
         const p = heir.partner >= 0 ? sim.byId.get(heir.partner) : undefined;
@@ -198,12 +206,14 @@ export function updateSettlements(sim: Simulation) {
     cx = Math.round(cx / gr.length); cy = Math.round(cy / gr.length);
     let set = id >= 0 ? live.get(id) : undefined;
     if (!set) {
-      set = { id: s.c.nextSettlement++, name: placeName(s.rng), founded: tick, x: cx, y: cy, huts: 0, pop: 0, peak: 0, ended: -1 };
+      set = { id: s.c.nextSettlement++, name: placeName(s.rng), founded: tick, x: cx, y: cy, huts: 0, pop: 0, peak: 0, ended: -1, leader: -1, leaderName: '', line: 0, lord: -1, hall: -1, wall: 0, wallLeft: 0, due: 0, paid: 0 };
       s.settlements.push(set);
       sim.ev({ t: tick, type: 'founded', b: set.id, x: cx, y: cy, s: set.name, n: pop });
     }
     claimed.add(set.id);
-    set.x = cx; set.y = cy; set.huts = gr.length; set.pop = pop;
+    let homes = 0;
+    for (const st of gr) if (st.kind !== 2) homes++;
+    set.x = cx; set.y = cy; set.huts = homes; set.pop = pop;
     for (const mark of [25, 50, 100, 200]) if (set.peak < mark && pop >= mark) sim.ev({ t: tick, type: 'grown', b: set.id, x: cx, y: cy, s: set.name, n: mark });
     if (pop > set.peak) set.peak = pop;
     for (const st of gr) st.settlement = set.id;
@@ -219,9 +229,12 @@ export function updateSettlements(sim: Simulation) {
     for (const [sid, cnt] of into) if (cnt > hostN || (cnt === hostN && sid < host)) { hostN = cnt; host = sid; }
     const hostSet = host >= 0 ? s.settlements.find((v) => v.id === host) : undefined;
     set.ended = tick; set.huts = 0; set.pop = 0;
+    set.leader = -1; set.leaderName = ''; set.line = 0; set.lord = -1; set.due = 0;
+    passWalls(sim, set, hostSet);
     changed = true;
     if (hostSet) sim.ev({ t: tick, type: 'merged', b: hostSet.id, x: hostSet.x, y: hostSet.y, s: set.name, bn: hostSet.name, n: set.peak });
     else sim.ev({ t: tick, type: 'abandoned', b: set.id, x: set.x, y: set.y, s: set.name, n: set.peak });
   }
-  if (changed) s.c.structVersion++;
+  if (changed) { s.c.structVersion++; rebuildWars(sim); }
+  updateRule(sim);
 }

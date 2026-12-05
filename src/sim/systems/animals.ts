@@ -53,7 +53,7 @@ export function stepAnimals(sim: Simulation) {
   if (list.length === 0) return;
   const cfg = s.cfg;
   const world = s.world;
-  const { w, h, food, biome } = world;
+  const { w, h, food, biome, wall } = world;
   const tick = s.tick;
   const step = cfg.animalStep;
   const stubble = cfg.animalStubble;
@@ -79,7 +79,7 @@ export function stepAnimals(sim: Simulation) {
         const x = an.x + DX[c], y = an.y + DY[c];
         if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
         const j = y * w + x;
-        if (MOVE_COST[biome[j]] === 0) continue;
+        if (MOVE_COST[biome[j]] === 0 || wall[j] > 0) continue;
         // Grass here, and a glance at what lies further the same way, so a herd on grazed-out ground moves on.
         const j2 = (y + DY[c]) * w + x + DX[c];
         let v = Math.min(Math.max(0, food[j] - stubble), 1.2) + (c > 0 ? 0.6 * Math.min(Math.max(0, food[j2] - stubble), 1.2) : 0) + 0.3 * rnd(s.rng);

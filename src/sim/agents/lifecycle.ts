@@ -10,6 +10,7 @@ import { teach } from './knowledge';
 import { endSickness, spread } from '../systems/plague';
 import { dailyFaith } from '../systems/belief';
 import { dailyWear, teachRecipe } from '../systems/craft';
+import { dailyCaptive } from '../systems/society';
 
 /** Per-tick physiology. Returns false if the agent died. */
 export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
@@ -99,6 +100,7 @@ export function daily(sim: Simulation, a: Agent): boolean {
     }
   }
   dailyWear(sim, a);
+  if (a.master >= 0) dailyCaptive(sim, a);
   if (a.home >= 0) {
     const h = sim.structById.get(a.home);
     if (!h) a.home = -1;

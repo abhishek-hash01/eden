@@ -196,6 +196,15 @@ input[type='checkbox'] { width: auto; accent-color: #f0d48a; }
 .chron-line.lostcraft, .ticker .lostcraft { color: #e39a86; }
 .chron-line.war, .chron-line.killing { color: #ff9a86; }
 .chron-line.peace, .chron-line.warover { color: #cfe8b0; }
+.chron-line.leader, .chron-line.succession, .chron-line.hall, .chron-line.walled, .chron-line.wallbegun, .chron-line.realm, .ticker .leader, .ticker .succession, .ticker .hall, .ticker .walled, .ticker .realm { color: #e6e9f5; }
+.chron-line.submit, .chron-line.revolt, .chron-line.captive, .ticker .submit, .ticker .revolt, .ticker .captive { color: #ff9a86; }
+.chron-line.free, .chron-line.freed, .ticker .free, .ticker .freed { color: #cfe8b0; }
+.chron-line.leaderless, .ticker .leaderless { color: #c9c2d6; }
+.set-row { padding: 3px 0; }
+.set-row + .set-row { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.set-row .small { margin-top: -1px; }
+.badge.pale { background: rgba(230, 233, 245, 0.16); border-color: #c9cee0; color: #e6e9f5; }
+.badge.grey { background: rgba(163, 165, 174, 0.2); border-color: #8d8f98; color: #c3c5cf; }
 
 /* ---- walking pad and turn buttons: only where there is no keyboard and mouse ---- */
 .dpad { position: absolute; left: 214px; bottom: 170px; grid-template: repeat(3, 46px) / repeat(3, 46px); gap: 2px; touch-action: none; user-select: none; -webkit-user-select: none; }

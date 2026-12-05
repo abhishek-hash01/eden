@@ -12,6 +12,7 @@ import { giveAlms, isProphet, preach, shareCreed, shareFaith } from '../systems/
 import { provoke, robbed, settlementOf, strike } from '../systems/conflict';
 import { K, teach, tryDiscover } from './knowledge';
 import { addMem } from './memory';
+import { GATE, deliverWood, free, payTribute, raiseWall, watched } from '../systems/society';
 
 function done(sim: Simulation, a: Agent) {
   a.act = Act.Idle;
@@ -30,12 +31,12 @@ function moveTo(sim: Simulation, a: Agent, j: number) {
 function stepPath(sim: Simulation, a: Agent) {
   const world = sim.s.world;
   const j = a.path.pop()!;
-  if (MOVE_COST[world.biome[j]] === 0) { a.path.length = 0; return; } // terrain changed under us
+  if (MOVE_COST[world.biome[j]] === 0 || world.wall[j] > 0) { a.path.length = 0; return; } // terrain changed under us, or a stake went up
   moveTo(sim, a, j);
   if (a.energy <= 0) { a.moveCd++; return; } // the exhausted trudge
   if (a.moveCd === 0 && a.path.length > 0 && rnd(sim.s.rng) < extraStepChance(a.genes)) {
     const k = a.path[a.path.length - 1];
-    if (MOVE_COST[world.biome[k]] === 1) { a.path.pop(); moveTo(sim, a, k); }
+    if (MOVE_COST[world.biome[k]] === 1 && world.wall[k] <= 0) { a.path.pop(); moveTo(sim, a, k); }
   }
 }
 
@@ -44,11 +45,39 @@ function arrive(sim: Simulation, a: Agent, reach: number): boolean {
   if (cheb(a.x, a.y, a.tx, a.ty) <= reach) return true;
   if (a.path.length === 0) {
     const w = sim.s.world.w;
-    a.path = sim.pf.find(sim.s.world, a.y * w + a.x, a.ty * w + a.tx, 1200);
+    a.path = sim.path(a, a.y * w + a.x, a.ty * w + a.tx, 1200);
     if (a.path.length === 0) { done(sim, a); return false; }
   }
   stepPath(sim, a);
   return false;
+}
+
+/** Would this step take them in through gates that are shut to their settlement? */
+function barred(sim: Simulation, a: Agent, from: number, to: number): boolean {
+  if (sim.shut.size === 0 || a.home < 0) return false;
+  const enc = sim.s.world.enc;
+  if (enc[to] <= 0 || enc[to] === enc[from]) return false;
+  const st = sim.structById.get(a.home);
+  const shut = st && st.settlement >= 0 ? sim.shut.get(st.settlement) : undefined;
+  return shut !== undefined && shut.has(enc[to]);
+}
+
+/** The nearest place to drink that is not behind someone's palisade. -1 if there is none within a long walk. */
+function otherWater(sim: Simulation, a: Agent): number {
+  const { w, h, waterDist, landId, enc } = sim.s.world;
+  const land = landId[a.y * w + a.x];
+  const R = 40;
+  let best = -1;
+  let bd = 1e9;
+  for (let y = Math.max(0, a.y - R); y <= Math.min(h - 1, a.y + R); y++) {
+    for (let x = Math.max(0, a.x - R); x <= Math.min(w - 1, a.x + R); x++) {
+      const j = y * w + x;
+      if (waterDist[j] !== 0 || landId[j] !== land || enc[j] > 0) continue;
+      const d = cheb(a.x, a.y, x, y);
+      if (d < bd) { bd = d; best = j; }
+    }
+  }
+  return best;
 }
 
 function remember(a: Agent, tile: number) {
@@ -113,7 +142,8 @@ export function execute(sim: Simulation, a: Agent) {
       if (d === 0) {
         a.water = Math.min(1, a.water + 0.45);
         if (a.water >= 0.97) done(sim, a);
-      } else if (d === NO_WATER) done(sim, a);
+      } else if (a.targetId === -2) arrive(sim, a, 0); // walking round to other water: the nearest is behind shut gates
+      else if (d === NO_WATER) done(sim, a);
       else {
         // Walk down the distance-to-water field.
         let best = -1;
@@ -124,7 +154,11 @@ export function execute(sim: Simulation, a: Agent) {
         if (here >= W && world.waterDist[here - W] < bd) { bd = world.waterDist[here - W]; best = here - W; }
         if (here < world.w * world.h - W && world.waterDist[here + W] < bd) { bd = world.waterDist[here + W]; best = here + W; }
         if (best < 0) done(sim, a);
-        else moveTo(sim, a, best);
+        else if (barred(sim, a, here, best)) {
+          const alt = otherWater(sim, a);
+          if (alt < 0) done(sim, a);
+          else { a.targetId = -2; a.tx = alt % W; a.ty = (alt / W) | 0; a.path = sim.path(a, here, alt, 2400); if (a.path.length === 0) done(sim, a); }
+        } else moveTo(sim, a, best);
       }
       break;
     }
@@ -174,6 +208,18 @@ export function execute(sim: Simulation, a: Agent) {
         const reserve = (1 - t.genes[G.Nurture]) * 1.5;
         const take = Math.min(Math.max(0, t.invFood - reserve), (1 - a.full) / mv);
         if (take > 0) { t.invFood -= take; a.full = Math.min(1, a.full + take * mv); }
+        done(sim, a);
+      } else if (a.targetId <= -2) {
+        // Nothing at home: the settlement's hall feeds its own, and they think the better of whoever leads it.
+        const hall = sim.structById.get(-2 - a.targetId);
+        if (!hall || hall.need > 0) { done(sim, a); break; }
+        if (!arrive(sim, a, 0)) break;
+        const take = Math.min(hall.food, (1 - a.full) / mv + 1);
+        hall.food -= take;
+        a.invFood += take;
+        eatFromInventory(sim, a);
+        const set = take > 0 ? sim.settlement(hall.settlement) : undefined;
+        if (set && set.leader >= 0 && set.leader !== a.id) addRel(a, set.leader, cfg.hallThanks);
         done(sim, a);
       } else {
         const home = sim.structById.get(a.home);
@@ -239,13 +285,59 @@ export function execute(sim: Simulation, a: Agent) {
       break;
     }
     case Act.Deposit: {
-      const home = sim.structById.get(a.home);
-      if (!home) { done(sim, a); break; }
+      // Into the hall when that is where they set out for, otherwise into their own home.
+      const store = sim.structById.get(a.targetId >= 0 ? a.targetId : a.home);
+      if (!store || (store.kind === 2 && store.need > 0)) { done(sim, a); break; }
       if (!arrive(sim, a, 0)) break;
-      const move = Math.max(0, Math.min(a.invFood - 2, storeCap(sim, home) - home.food));
-      home.food += move;
+      const move = Math.max(0, Math.min(a.invFood - (a.master >= 0 ? 0.5 : 2), storeCap(sim, store) - store.food));
+      store.food += move;
       a.invFood -= move;
       done(sim, a);
+      break;
+    }
+    case Act.Work: {
+      if (a.targetId >= 0) {
+        // Wood for a building: the hall being raised, or their own hut being made a house.
+        const st = sim.structById.get(a.targetId);
+        if (!st || st.need <= 0 || a.invWood <= 0) { done(sim, a); break; }
+        if (!arrive(sim, a, 1)) break;
+        if (++a.work >= cfg.workTicks) { deliverWood(sim, a, st); done(sim, a); }
+      } else {
+        // One stake of the palisade.
+        const j = a.ty * W + a.tx;
+        const v = world.wall[j];
+        if (v >= 0 || v <= -GATE || a.invWood < cfg.wallWood) { done(sim, a); break; }
+        if (!arrive(sim, a, 1)) break;
+        if (++a.work >= cfg.workTicks) { raiseWall(sim, a, j); done(sim, a); }
+      }
+      break;
+    }
+    case Act.Tribute: {
+      const st = sim.structById.get(a.targetId);
+      const mine = a.home >= 0 ? sim.structById.get(a.home) : undefined;
+      const set = mine && mine.settlement >= 0 ? sim.settlement(mine.settlement) : undefined;
+      if (!st || !set || set.lord < 0 || set.due <= 0) { done(sim, a); break; }
+      if (!arrive(sim, a, 0)) break;
+      payTribute(sim, a, set, st, storeCap(sim, st) - st.food);
+      done(sim, a);
+      break;
+    }
+    case Act.Escape: {
+      if (a.master < 0) { done(sim, a); break; }
+      if (watched(sim, a, 2)) {
+        // Seen and stopped. They will not try again for a while.
+        a.fleeAt = s.tick + cfg.escapeRestDays * cfg.ticksPerDay;
+        addMem(a, { t: s.tick, k: 'caught' });
+        done(sim, a);
+        break;
+      }
+      const hut = sim.structById.get(a.home);
+      if (!hut || cheb(a.x, a.y, hut.x, hut.y) >= cfg.escapeDist) { free(sim, a, 'escaped'); done(sim, a); break; }
+      if (arrive(sim, a, 1)) {
+        if (watched(sim, a, cfg.watchReach)) a.fleeAt = s.tick + cfg.escapeRestDays * cfg.ticksPerDay;
+        else free(sim, a, 'escaped');
+        done(sim, a);
+      }
       break;
     }
     case Act.Sow: {

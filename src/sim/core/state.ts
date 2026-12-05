@@ -27,9 +27,12 @@ export const enum Act {
   Tinker = 21,
   Craft = 22,
   Preach = 23,
+  Work = 24,
+  Tribute = 25,
+  Escape = 26,
 }
-export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting', 'Praying', 'Stealing food', 'Fighting', 'Fleeing', 'Trying to make something', 'Making something', 'Preaching'];
-export const ACT_COUNT = 24;
+export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting', 'Praying', 'Stealing food', 'Fighting', 'Fleeing', 'Trying to make something', 'Making something', 'Preaching', 'Building for the settlement', 'Carrying tribute', 'Running from captivity'];
+export const ACT_COUNT = 27;
 
 export interface Relation { id: number; a: number } // affinity -1..1
 export interface Memory { t: number; k: string; id?: number; s?: string }
@@ -63,6 +66,8 @@ export interface Feud {
   h: number; // hostility, built only by real thefts, blows, killings and quarrels over food
   war: number; // tick the war began, -1 while there is none
   dead: number; // people killed by the other side since it began
+  da: number; // people a's side (a and whoever shares its lord) has lost since it began, killed or carried off
+  db: number;
 }
 
 export interface Agent {
@@ -125,6 +130,10 @@ export interface Agent {
   bonus: number[]; // best of their items at each use (derived from items)
   tinkerAt: number; // tick before which they will not try anything new
   craftAt: number; // tick before which they will not try again to make what they failed to make
+  master: number; // id of the person who holds them captive, -1 if free (see systems/society.ts)
+  held: number; // tick they were taken
+  from: number; // the settlement they were taken from, -1 if none
+  fleeAt: number; // tick before which a captive will not try to run again
 }
 
 /** A wild grazing animal. */
@@ -147,7 +156,7 @@ export interface Person {
 
 export interface Structure {
   id: number;
-  kind: 0; // 0 = hut
+  kind: 0 | 1 | 2; // 0 = hut, 1 = house (a hut its owners enlarged), 2 = hall (raised by a settlement for its leader)
   x: number;
   y: number;
   owners: number[];
@@ -155,6 +164,7 @@ export interface Structure {
   built: number;
   settlement: number;
   emptySince: number; // tick the last resident left, -1 while lived in
+  need: number; // wood still to be brought: a hall being raised, or a hut being made a house. 0 when nothing is under way
 }
 
 export interface Settlement {
@@ -167,6 +177,15 @@ export interface Settlement {
   pop: number;
   peak: number;
   ended: number; // tick abandoned, -1 while alive
+  leader: number; // id of the person its people look to, -1 if none (see systems/society.ts)
+  leaderName: string;
+  line: number; // how many of one family have led it in a row, 0 if no one leads
+  lord: number; // id of the settlement it submitted to, -1 if it answers to no one
+  hall: number; // structure id of its hall (standing or being raised), -1 if none
+  wall: number; // 0 no palisade, 1 being built, 2 closed
+  wallLeft: number; // stakes still to set
+  due: number; // food still owed to the lord this year
+  paid: number; // food carried to the lord this year
 }
 
 export interface SimEvent {
@@ -218,6 +237,16 @@ export interface YearStats {
   crafted: number; // known things made this year
   meanUse: number[]; // mean over living adults of their best item at each use
   maxUse: number[];
+  leaders: number; // settlements with a leader
+  realms: number; // settlements other settlements have submitted to
+  subjects: number; // settlements that answer to a lord
+  captives: number; // people held captive at the end of the year
+  captured: number; // taken this year
+  tribute: number; // food carried to lords this year
+  halls: number; // halls standing
+  walled: number; // settlements inside a finished palisade
+  houses: number; // huts their owners have enlarged
+  largest: number; // people in the biggest settlement
 }
 
 export interface Counters {
@@ -256,6 +285,8 @@ export interface Counters {
   inventions: number; // of which were new and worth keeping
   crafted: number; // known things made this year
   bestUse: number[]; // the best thing ever made in this world at each use
+  captured: number; // people taken captive this year
+  tribute: number; // food carried to lords this year
 }
 
 export interface SimState {

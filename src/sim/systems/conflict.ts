@@ -11,6 +11,7 @@ import { G } from '../agents/genome';
 import { addRel, cheb, closeKin, isAdult } from '../agents/relations';
 import { addMem } from '../agents/memory';
 import { U, wear } from './craft';
+import { canCapture, capture, checkSubmit, rootOf } from './society';
 
 const MAX_GRUDGES = 6;
 
@@ -21,38 +22,76 @@ export function settlementOf(sim: Simulation, a: Agent): number {
 
 const key = (a: number, b: number) => (a < b ? a * 65536 + b : b * 65536 + a);
 
+/** A settlement fights its lord's wars and its lord fights its own: wars are between whole realms. */
 export function atWar(sim: Simulation, sa: number, sb: number): boolean {
-  return sa >= 0 && sb >= 0 && sa !== sb && sim.wars.has(key(sa, sb));
+  if (sa < 0 || sb < 0 || sa === sb) return false;
+  const ra = rootOf(sim, sa), rb = rootOf(sim, sb);
+  return ra !== rb && sim.wars.has(key(ra, rb));
 }
 
-/** The set of wars is a lookup cache built from `state.feuds`. */
+/** The set of wars is a lookup cache built from `state.feuds` and from who answers to whom. */
 export function rebuildWars(sim: Simulation) {
   sim.wars.clear();
   sim.warring.clear();
-  for (const f of sim.s.feuds) if (f.war >= 0) { sim.wars.add(key(f.a, f.b)); sim.warring.add(f.a); sim.warring.add(f.b); }
+  sim.shut.clear();
+  const roots = new Set<number>();
+  for (const f of sim.s.feuds) {
+    if (f.war < 0) continue;
+    const ra = rootOf(sim, f.a), rb = rootOf(sim, f.b);
+    if (ra === rb) continue;
+    sim.wars.add(key(ra, rb));
+    roots.add(ra); roots.add(rb);
+  }
+  if (roots.size === 0) return;
+  const live = sim.s.settlements.filter((v) => v.ended < 0 && roots.has(rootOf(sim, v.id)));
+  for (const v of live) sim.warring.add(v.id);
+  // Whose gates are shut to whom: every palisade of a settlement on the other side of a war.
+  for (const v of live) {
+    if (v.wall === 0) continue;
+    for (const o of live) {
+      if (!atWar(sim, o.id, v.id)) continue;
+      let set = sim.shut.get(o.id);
+      if (!set) { set = new Set(); sim.shut.set(o.id, set); }
+      set.add(v.id + 1);
+    }
+  }
 }
 
 const nameOf = (sim: Simulation, id: number) => sim.s.settlements.find((v) => v.id === id)?.name ?? '';
 
-function feudOf(sim: Simulation, sa: number, sb: number): Feud | undefined {
+export function feudOf(sim: Simulation, sa: number, sb: number): Feud | undefined {
   const lo = Math.min(sa, sb), hi = Math.max(sa, sb);
   for (const f of sim.s.feuds) if (f.a === lo && f.b === hi) return f;
+  return undefined;
+}
+
+/** The war, if any, that these two settlements' realms are fighting each other in. */
+export function warFeud(sim: Simulation, sa: number, sb: number): Feud | undefined {
+  if (sa < 0 || sb < 0) return undefined;
+  const x = rootOf(sim, sa), y = rootOf(sim, sb);
+  if (x === y) return undefined;
+  for (const f of sim.s.feuds) {
+    if (f.war < 0) continue;
+    const ra = rootOf(sim, f.a), rb = rootOf(sim, f.b);
+    if ((ra === x && rb === y) || (ra === y && rb === x)) return f;
+  }
   return undefined;
 }
 
 /** A member of one settlement has wronged a member of another. */
 export function provoke(sim: Simulation, sa: number, sb: number, amount: number, x: number, y: number) {
   if (sa < 0 || sb < 0 || sa === sb || amount <= 0) return;
+  if (rootOf(sim, sa) === rootOf(sim, sb)) return; // under one lord, quarrels stay between the people concerned
   const s = sim.s;
   let f = feudOf(sim, sa, sb);
-  if (!f) { f = { a: Math.min(sa, sb), b: Math.max(sa, sb), h: 0, war: -1, dead: 0 }; s.feuds.push(f); }
+  if (!f) { f = { a: Math.min(sa, sb), b: Math.max(sa, sb), h: 0, war: -1, dead: 0, da: 0, db: 0 }; s.feuds.push(f); }
   // Once two settlements are at war, more blood does not deepen it: the war runs on what started it and cools from there.
   // Blood grudges outlive the peace, though, and a few revenge killings afterwards can start it again.
   if (f.war >= 0) return;
   f.h = Math.min(s.cfg.feudMax, f.h + amount);
   if (f.h >= s.cfg.warThreshold) {
     f.war = s.tick;
-    f.dead = 0;
+    f.dead = 0; f.da = 0; f.db = 0;
     rebuildWars(sim);
     sim.ev({ t: s.tick, type: 'war', b: f.a, s: nameOf(sim, f.a), bn: nameOf(sim, f.b), x, y });
   }
@@ -110,10 +149,14 @@ export function findFoe(sim: Simulation, a: Agent, sight: number, mine: number):
   if (!war && a.grudge.length === 0) return undefined;
   let best: Agent | undefined;
   let bv = 0;
+  const shut = mine >= 0 ? sim.shut.get(mine) : undefined;
+  const { enc, w: W } = s.world;
+  const myEnc = enc[a.y * W + a.x];
   sim.near(a.x, a.y, sight, (b) => {
     if (b === a || b.id === a.partner || closeKin(a, b) || !isAdult(s.cfg, b, s.tick)) return; // no one attacks kin or children
+    if (shut) { const e = enc[b.y * W + b.x]; if (e > 0 && e !== myEnc && shut.has(e)) return; } // behind gates shut to this person
     let w = hasGrudge(a, b.id) ? 1 : 0;
-    if (w === 0 && war && atWar(sim, mine, settlementOf(sim, b))) w = s.cfg.warZeal;
+    if (w === 0 && war && b.master < 0 && atWar(sim, mine, settlementOf(sim, b))) w = s.cfg.warZeal; // captives are not the enemy
     if (w === 0) return;
     const v = w / (1 + 0.08 * cheb(a.x, a.y, b.x, b.y));
     if (v > bv) { bv = v; best = b; foeWeight = w; }
@@ -124,8 +167,9 @@ export function findFoe(sim: Simulation, a: Agent, sight: number, mine: number):
 /** A hut with food in it that belongs to other people: never one's own home, never one's own settlement. */
 export function findRaidTarget(sim: Simulation, a: Agent, r: number, mine: number): Structure | undefined {
   const s = sim.s;
-  const { w, h, struct, landId } = s.world;
+  const { w, h, struct, landId, enc } = s.world;
   const land = landId[a.y * w + a.x];
+  const shut = mine >= 0 ? sim.shut.get(mine) : undefined;
   let best: Structure | undefined;
   let bv = 0;
   for (let y = Math.max(0, a.y - r); y <= Math.min(h - 1, a.y + r); y++) {
@@ -134,7 +178,9 @@ export function findRaidTarget(sim: Simulation, a: Agent, r: number, mine: numbe
       if (struct[j] < 0 || landId[j] !== land) continue;
       const st = sim.structById.get(struct[j]);
       if (!st || st.id === a.home || st.food < s.cfg.raidMinFood || (mine >= 0 && st.settlement === mine)) continue;
-      const v = st.food / (1 + 0.2 * cheb(a.x, a.y, x, y));
+      if (enc[j] > 0 && shut && shut.has(enc[j])) continue; // the gates are shut to them
+      // Inside a palisade a stranger cannot come and go unseen, and a thief knows it.
+      const v = (st.food / (1 + 0.2 * cheb(a.x, a.y, x, y))) * (enc[j] > 0 ? s.cfg.wallDeter : 1);
       if (v > bv) { bv = v; best = st; }
     }
   }
@@ -155,6 +201,11 @@ export function robbed(sim: Simulation, thief: Agent, st: Structure, amount: num
     addRel(o, thief.id, owner ? -cfg.robbedRel : -cfg.robbedRel * 0.4);
     if (owner) { addGrudge(o, thief.id, false); if (!o.controlled) o.nextThink = s.tick; }
   });
+  if (!seen && s.world.enc[st.y * s.world.w + st.x] > 0) {
+    // Whoever walks out through the gate with food is known.
+    seen = true;
+    for (const id of st.owners) { const o = sim.byId.get(id); if (o) { addRel(o, thief.id, -cfg.robbedRel); addGrudge(o, thief.id, false); } }
+  }
   for (const id of st.owners) { const o = sim.byId.get(id); if (o) addMem(o, seen ? { t: s.tick, k: 'robbed', id: thief.id } : { t: s.tick, k: 'robbed' }); }
   addMem(thief, { t: s.tick, k: 'stole', s: nameOf(sim, st.settlement) });
   if (seen) provoke(sim, settlementOf(sim, thief), st.settlement, cfg.feudRaid, st.x, st.y);
@@ -176,6 +227,8 @@ export function strike(sim: Simulation, a: Agent, t: Agent): boolean {
   addRel(t, a.id, -0.3);
   if (!t.controlled && t.act !== Act.Fight && t.act !== Act.Flee) t.nextThink = s.tick; // fight or flight: their own nature decides
   if (t.health <= 0) { slay(sim, a, t); return true; }
+  // A beaten enemy may be taken alive.
+  if (canCapture(sim, a, t, atWar(sim, settlementOf(sim, a), settlementOf(sim, t)))) { capture(sim, a, t); return true; }
   // A grudge over theft or a blow is settled by a beating; a blood grudge is not.
   const g = a.grudge.find((v) => v.id === t.id);
   if (g && g.b === 0 && rnd(s.rng) < cfg.fightSettle) { dropGrudge(a, t.id); return true; }
@@ -201,10 +254,12 @@ function slay(sim: Simulation, killer: Agent, victim: Agent) {
     addMem(q, { t: s.tick, k: 'wronged', id: killer.id });
   }
   const war = atWar(sim, ks, vs);
-  if (war) { const f = feudOf(sim, ks, vs); if (f) f.dead++; }
+  const fought = war ? warFeud(sim, ks, vs) : undefined;
+  if (fought) { fought.dead++; if (rootOf(sim, fought.a) === rootOf(sim, vs)) fought.da++; else fought.db++; }
   provoke(sim, ks, vs, cfg.feudKill, x, y);
   if (!(s.c.firsts & 256)) { s.c.firsts |= 256; s.events.push({ t: s.tick, type: 'first', s: 'killing', a: killer.id, an: killer.name, b: victim.id, bn: victim.name, x, y }); }
   s.events.push({ t: s.tick, type: 'killing', a: killer.id, an: killer.name, b: victim.id, bn: victim.name, s: war ? 'war' : '', x, y });
+  if (fought) checkSubmit(sim, fought);
 }
 
 /** A tile to run to, away from whoever is attacking. -1 if cornered. */

@@ -53,7 +53,7 @@ export function mortalAct(sim: Simulation, what: MortalDo, dx = 0, dy = 0) {
       const x = a.x + Math.sign(dx), y = a.y + Math.sign(dy);
       if (x < 0 || y < 0 || x >= W || y >= world.h) return;
       const j = y * W + x;
-      if (MOVE_COST[world.biome[j]] === 0) return;
+      if (MOVE_COST[world.biome[j]] === 0 || world.wall[j] > 0) return;
       a.act = Act.Wander; a.tx = x; a.ty = y; a.path = [j]; a.work = 0; a.targetId = -1;
       break;
     }

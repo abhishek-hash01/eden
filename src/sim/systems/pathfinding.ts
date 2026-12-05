@@ -59,11 +59,11 @@ export class Pathfinder {
 
   /**
    * Path from start to goal. If the node budget runs out, returns a path to the explored tile closest to the goal.
-   * Empty array = already there or unreachable.
+   * Empty array = already there or unreachable. `shut` lists the palisades (as enc values) this walker may not enter.
    */
-  find(world: World, start: number, goal: number, maxNodes: number): number[] {
+  find(world: World, start: number, goal: number, maxNodes: number, shut: Set<number> | null = null): number[] {
     if (start === goal) return [];
-    const { w, h, biome, landId } = world;
+    const { w, h, biome, landId, wall, enc } = world;
     if (!landId[goal] || landId[start] !== landId[goal]) return [];
     const stamp = ++this.stamp;
     const { g, from, seen, closed } = this;
@@ -94,8 +94,9 @@ export class Pathfinder {
         if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
         const j = ny * w + nx;
         const c = MOVE_COST[biome[j]];
-        if (c === 0 || closed[j] === stamp) continue;
-        if (d >= 4 && (MOVE_COST[biome[y * w + nx]] === 0 || MOVE_COST[biome[ny * w + x]] === 0)) continue; // no corner cutting
+        if (c === 0 || closed[j] === stamp || wall[j] > 0) continue; // rock, water, or a palisade stake
+        if (d >= 4 && (MOVE_COST[biome[y * w + nx]] === 0 || MOVE_COST[biome[ny * w + x]] === 0 || wall[y * w + nx] > 0 || wall[ny * w + x] > 0)) continue; // no corner cutting
+        if (shut !== null && enc[j] > 0 && enc[j] !== enc[i] && shut.has(enc[j])) continue; // the gates of a settlement at war with theirs
         const ng = g[i] + (d >= 4 ? c * 1.41 : c);
         if (seen[j] === stamp && ng >= g[j]) continue;
         g[j] = ng; from[j] = i; seen[j] = stamp;

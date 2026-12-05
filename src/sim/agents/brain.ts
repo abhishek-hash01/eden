@@ -12,6 +12,7 @@ import { findPrey } from '../systems/animals';
 import type { Animal, Structure } from '../core/state';
 import { fleeTarget, findFoe, findRaidTarget, foeWeight } from '../systems/conflict';
 import { Creed, findListener, follows, isProphet } from '../systems/belief';
+import { findWork, hallOf, tributeDest, watched } from '../systems/society';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -97,7 +98,7 @@ function wanderTarget(sim: Simulation, a: Agent, minR: number, maxR: number, pre
     const x = a.x + dx, y = a.y + dy;
     if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
     const j = y * w + x;
-    if (landId[j] !== land || biome[j] === Biome.River) continue;
+    if (landId[j] !== land || biome[j] === Biome.River || s.world.wall[j] > 0) continue;
     let v = rnd(s.rng);
     if (preferLush) v += foodCap[j] * 0.5 + (waterDist[j] <= 6 ? 1.5 : waterDist[j] === NO_WATER ? -5 : 0);
     if (v > bv) { bv = v; best = j; }
@@ -113,7 +114,7 @@ function setAction(sim: Simulation, a: Agent, act: Act, target: number, targetId
   a.tx = target % w;
   a.ty = (target / w) | 0;
   const here = a.y * w + a.x;
-  a.path = target === here ? [] : sim.pf.find(sim.s.world, here, target, budget);
+  a.path = target === here ? [] : sim.path(a, here, target, budget);
 }
 
 /**
@@ -143,6 +144,9 @@ export function decide(sim: Simulation, a: Agent) {
   const home = a.home >= 0 ? sim.structById.get(a.home) : undefined;
   const carer = isChild ? sim.carerOf(a) : undefined;
   const comfort = Math.min(a.full, a.water);
+  const set = home && home.settlement >= 0 ? sim.settlement(home.settlement) : undefined;
+  const hall = cfg.society > 0 ? hallOf(sim, set) : undefined;
+  const captive = a.master >= 0;
 
   // --- thirst ---
   const wdist = world.waterDist[here];
@@ -150,9 +154,11 @@ export function decide(sim: Simulation, a: Agent) {
 
   // --- hunger ---
   let fetchFrom = -1; // agent id to take food from (children), or -1 = home store
+  let fetchHall = false; // nothing at home: eat from the settlement's hall
   if (a.invFood > 0.05) sc[Act.Eat] = uH * 1.5;
   else if (carer && carer.invFood > 1 && cheb(a.x, a.y, carer.x, carer.y) <= sight) { sc[Act.FetchFood] = uH * 1.3; fetchFrom = carer.id; }
-  else if (home && home.food > 0.5) sc[Act.FetchFood] = (uH * 1.25) / (1 + cheb(a.x, a.y, home.x, home.y) / 30);
+  else if (home && home.food > 0.5 && (!captive || uH > cfg.captiveRation)) sc[Act.FetchFood] = (uH * 1.25) / (1 + cheb(a.x, a.y, home.x, home.y) / 30); // a captive eats from the master's store only when really hungry
+  else if (hall && !captive && hall.food > 0.5) { sc[Act.FetchFood] = (uH * 1.2) / (1 + cheb(a.x, a.y, hall.x, hall.y) / 30); fetchHall = true; }
 
   let dependents = 0;
   if (!isChild) for (let k = 0; k < a.children.length; k++) {
@@ -168,6 +174,9 @@ export function decide(sim: Simulation, a: Agent) {
     if (home && !isChild) {
       const sw = storeCap(sim, home) * (0.25 + 0.75 * g[G.Industry]);
       hoard = Math.max(hoard, clamp01((sw - home.food) / sw) * (0.2 + 0.3 * g[G.Industry]));
+      // A household with enough of its own goes on gathering for the hall while the hall has room.
+      if (hall && !captive && home.food >= storeCap(sim, home) * cfg.hallShare) hoard = Math.max(hoard, clamp01((cfg.hallStore - hall.food) / cfg.hallStore) * (0.12 + 0.2 * g[G.Industry]));
+      if (captive) hoard = Math.max(hoard, 0.35); // a captive is kept at it
     }
     const fs = Math.max(uH * 1.15, hoard * comfort);
     foodWant = fs;
@@ -194,16 +203,60 @@ export function decide(sim: Simulation, a: Agent) {
 
   // --- shelter and storage ---
   let woodTarget = -1;
+  let depositTo = -1; // structure id of the hall, when that is where the food goes
   if (!isChild) {
     const ownsHome = home !== undefined && home.owners.indexOf(a.id) >= 0;
-    if (adult && !ownsHome) {
+    if (adult && !ownsHome && !captive) {
       if (a.invWood >= cfg.hutWoodCost) sc[Act.Build] = 0.1 + 0.6 * comfort;
       else {
         woodTarget = findWood(sim, a, sight);
         if (woodTarget >= 0) sc[Act.GatherWood] = (0.22 + 0.33 * g[G.Industry]) * (a.partner >= 0 ? 1.3 : 0.75) * comfort;
       }
     }
-    if (home && a.invFood > 3 && a.invFood >= carry * 0.8 && home.food < storeCap(sim, home) - 1) sc[Act.Deposit] = 0.3 + 0.3 * g[G.Industry];
+    if (home) {
+      const cap = storeCap(sim, home);
+      const laden = a.invFood > 3 && a.invFood >= carry * 0.8;
+      if (captive) { if (a.invFood > 2 && home.food < cap - 1) sc[Act.Deposit] = 0.5; } // what a captive gathers goes into the master's store
+      else if (laden && hall && home.food >= cap * cfg.hallShare && hall.food < cfg.hallStore - 1) { sc[Act.Deposit] = 0.28 + 0.3 * g[G.Industry]; depositTo = hall.id; }
+      else if (laden && home.food < cap - 1) sc[Act.Deposit] = 0.3 + 0.3 * g[G.Industry];
+      // A full household in a full hut decides to make it a house. The wood is then carried like any other work.
+      if (cfg.society > 0 && adult && ownsHome && home.kind === 0 && home.need <= 0 && comfort > 0.6 && home.owners.length + dependents >= cfg.houseMin && home.food >= cap * cfg.houseFull) home.need = cfg.houseWood;
+    }
+  }
+
+  // --- works: wood carried to one's own hut being made a house, to the hall being raised, to the palisade ---
+  let workTile = -1, workId = -1;
+  if (cfg.society > 0 && adult && home && comfort > 0.4 && !night) {
+    const job = findWork(sim, a, home, set);
+    if (job) {
+      // Fed people give their time to it; more of it when there is a war on, and a captive has no say.
+      const urge = cfg.workUrge * (0.5 + 0.5 * g[G.Industry]) * (set && sim.warring.has(set.id) ? cfg.workFear : 1) * (captive ? 1.4 : 1);
+      if (a.invWood >= job.min) { sc[Act.Work] = urge; workTile = job.tile; workId = job.id; }
+      else if (urge > sc[Act.GatherWood]) {
+        if (woodTarget < 0) woodTarget = findWood(sim, a, sight);
+        if (woodTarget >= 0) sc[Act.GatherWood] = urge;
+      }
+    }
+  }
+
+  // --- tribute: a subject settlement's people carry what is owed to their lord's store ---
+  let tributeTo: Structure | undefined;
+  if (set && set.lord >= 0 && set.due > 0.5 && adult && !captive && home && a.invFood > 3 && a.invFood >= carry * 0.8 && comfort > 0.5) {
+    const dest = tributeDest(sim, set);
+    if (dest && cheb(home.x, home.y, dest.x, dest.y) <= 40 && world.landId[dest.y * W + dest.x] === world.landId[here] && dest.food < storeCap(sim, dest) - 1) {
+      tributeTo = dest;
+      sc[Act.Tribute] = 0.42 + 0.3 * g[G.Industry]; // ahead of putting it in their own store: what is owed goes first
+    }
+  }
+
+  // --- a captive runs when no one of the household's settlement is near enough to see ---
+  let escapeTo = -1;
+  if (captive && !isChild && tick >= a.fleeAt && !watched(sim, a, cfg.watchReach)) {
+    const old = sim.settlement(a.from);
+    if (old && old.ended < 0 && world.landId[old.y * W + old.x] === world.landId[here]) escapeTo = old.y * W + old.x;
+    else escapeTo = wanderTarget(sim, a, 18, 44, true);
+    const years = (tick - a.held) / (cfg.ticksPerDay * cfg.daysPerYear);
+    if (escapeTo >= 0) sc[Act.Escape] = (cfg.escapeUrge * (1.3 - caut) * (0.4 + 0.6 * a.health)) / (1 + years / 3);
   }
 
   // --- fields: only for those who know how, with seed to spare, outside winter ---
@@ -240,8 +293,8 @@ export function decide(sim: Simulation, a: Agent) {
   let fleeTo = -1;
   if (cfg.conflict > 0) {
     const mine = home ? home.settlement : -1;
-    if (adult) {
-      if (uH > cfg.raidHunger && a.invFood < 0.5 && !(home && home.food > 0.5) && (noFoodSeen || sim.warring.has(mine))) {
+    if (adult && !captive) {
+      if (uH > cfg.raidHunger && a.invFood < 0.5 && !(home && home.food > 0.5) && !(hall && hall.food > 0.5) && (noFoodSeen || sim.warring.has(mine))) {
         loot = findRaidTarget(sim, a, sight + cfg.raidReach, mine);
         if (loot) sc[Act.Raid] = uH * (1.3 - caut) * cfg.conflict;
       }
@@ -293,6 +346,8 @@ export function decide(sim: Simulation, a: Agent) {
   }
   sc[Act.Wander] = 0.06 + 0.1 * g[G.Wander] + (noFoodSeen ? uH * 0.6 : 0);
   if (!isChild) sc[Act.Migrate] = Math.min(1, a.forageFail / 5) * (0.45 + 0.55 * g[G.Wander]);
+  // Someone held captive builds nothing of their own, takes no partner and does not go where they please.
+  if (captive) { sc[Act.Build] = 0; sc[Act.Mate] = 0; sc[Act.Migrate] = 0; }
 
   // --- choose ---
   let best = Act.Idle;
@@ -317,6 +372,9 @@ export function decide(sim: Simulation, a: Agent) {
     if (best === Act.Raid && loot && a.targetId === loot.id) return;
     if (best === Act.Fight && foe && a.targetId === foe.id) return;
     if (best === Act.Flee && a.path.length > 0) return;
+    if (best === Act.Work && a.targetId === workId && a.ty * W + a.tx === workTile) return;
+    if (best === Act.Tribute && tributeTo && a.targetId === tributeTo.id) return;
+    if (best === Act.Escape && a.path.length > 0) return;
   }
 
   switch (best) {
@@ -329,6 +387,7 @@ export function decide(sim: Simulation, a: Agent) {
     case Act.FetchFood: {
       const t = fetchFrom >= 0 ? sim.byId.get(fetchFrom) : undefined;
       if (t) setAction(sim, a, Act.FetchFood, t.y * W + t.x, t.id, 600);
+      else if (fetchHall && hall) setAction(sim, a, Act.FetchFood, hall.y * W + hall.x, -2 - hall.id, 1500);
       else if (home) setAction(sim, a, Act.FetchFood, home.y * W + home.x, -1, 1500);
       break;
     }
@@ -355,8 +414,19 @@ export function decide(sim: Simulation, a: Agent) {
     case Act.Mate:
       setAction(sim, a, Act.Mate, mate!.y * W + mate!.x, mate!.id, 800);
       break;
-    case Act.Deposit:
-      setAction(sim, a, Act.Deposit, home!.y * W + home!.x, -1, 1500);
+    case Act.Deposit: {
+      const store = depositTo >= 0 && hall ? hall : home!;
+      setAction(sim, a, Act.Deposit, store.y * W + store.x, depositTo >= 0 && hall ? hall.id : -1, 1500);
+      break;
+    }
+    case Act.Work:
+      setAction(sim, a, Act.Work, workTile, workId, 1200);
+      break;
+    case Act.Tribute:
+      setAction(sim, a, Act.Tribute, tributeTo!.y * W + tributeTo!.x, tributeTo!.id, 3000);
+      break;
+    case Act.Escape:
+      setAction(sim, a, Act.Escape, escapeTo, -1, 2400);
       break;
     case Act.Sow:
       setAction(sim, a, Act.Sow, sowTarget, -1, 600);

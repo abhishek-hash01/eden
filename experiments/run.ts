@@ -286,5 +286,46 @@ function faith() {
   }
 }
 
-const table: Record<string, () => void> = { faith, invention,  viability, genes, deaths, capacity, settlements, selection, knowledge, conflict };
+/** What rule arises: leaders, halls, palisades, submissions and captives, counted from yearly records and events. `--society 0` runs the same worlds without any of it. */
+function society() {
+  const size = opt('size', 256);
+  const on = opt('society', 1);
+  console.log('society: ' + SEEDS + ' seeds x ' + YEARS + ' years, ' + size + 'x' + size + (on ? '' : ', switched off'));
+  let alive = 0;
+  for (let k = 0; k < SEEDS; k++) {
+    const seed = SEED0 + k;
+    const t0 = performance.now();
+    let captured = 0, tribute = 0, peakCaptives = 0, killed = 0, starved = 0, peakLargest = 0;
+    const sim = run({ seed, width: size, height: size, society: on }, YEARS, (s, y) => {
+      const h = s.s.history[s.s.history.length - 1];
+      captured += h.captured; tribute += h.tribute; killed += h.killed; starved += h.starved;
+      peakCaptives = Math.max(peakCaptives, h.captives); peakLargest = Math.max(peakLargest, h.largest);
+      if (flag('verbose') && y % 10 === 0) console.log('   y' + pad(y, 4) + ' pop ' + pad(h.pop, 5) + ' settl ' + pad(h.settlements, 3) + ' largest ' + pad(h.largest, 4) + ' leaders ' + pad(h.leaders, 3) + ' halls ' + pad(h.halls, 3) + ' houses ' + pad(h.houses, 4) + ' walled ' + pad(h.walled, 2) + ' lords ' + h.realms + ' subjects ' + h.subjects + ' captives ' + pad(h.captives, 3) + ' wars ' + h.wars + ' killed ' + pad(h.killed, 3) + ' starved ' + pad(h.starved, 3));
+    });
+    const s = sim.s;
+    const tpy = ticksPerYear(s.cfg);
+    const h = s.history[s.history.length - 1];
+    const n: Record<string, number> = {};
+    const first: Record<string, number> = {};
+    const freed: Record<string, number> = {};
+    for (const e of s.events) {
+      n[e.type] = (n[e.type] ?? 0) + 1;
+      if (first[e.type] === undefined) first[e.type] = Math.floor(e.t / tpy) + 1;
+      if (e.type === 'freed') freed[e.s ?? ''] = (freed[e.s ?? ''] ?? 0) + 1;
+    }
+    const c = (t: string) => (n[t] ?? 0) + (first[t] !== undefined ? ' (first y' + first[t] + ')' : '');
+    if (h.pop > 0) alive++;
+    const ms = (performance.now() - t0) / Math.max(1, s.history.length);
+    console.log('seed ' + seed + ': pop ' + h.pop + ', ' + h.settlements + ' settlements, largest ' + h.largest + ' (most ever ' + peakLargest + '), ' + killed + ' killed, ' + starved + ' starved, ' + ms.toFixed(0) + ' ms/yr');
+    console.log('   leaders ' + c('leader') + ', successions ' + c('succession') + ', left leaderless ' + c('leaderless') + '; at the end ' + h.leaders + ' led');
+    console.log('   halls raised ' + c('hall') + ', standing ' + h.halls + '; houses ' + h.houses + '; palisades begun ' + c('wallbegun') + ', closed ' + c('walled') + ', standing ' + h.walled);
+    console.log('   wars ' + c('war') + ', submissions ' + c('submit') + ', revolts ' + c('revolt') + ', set free when a lord fell' + c('free') + '; at the end ' + h.realms + ' lords over ' + h.subjects + ' subjects; ' + Math.round(tribute) + ' food carried as tribute');
+    console.log('   captives taken ' + captured + ' (first y' + (first.captive ?? '-') + '), most held at once ' + peakCaptives + ', held at the end ' + h.captives + '; freed: ' + (Object.entries(freed).map(([k, v]) => k + ' ' + v).join(', ') || 'none'));
+    const top = s.settlements.filter((v) => v.ended < 0).sort((a, b) => b.pop - a.pop).slice(0, opt('top', 4));
+    for (const v of top) console.log('     ' + v.name.padEnd(12) + ' pop ' + pad(v.pop, 4) + ' huts ' + pad(v.huts, 3) + (v.leader >= 0 ? ' leader ' + v.leaderName + ' (line of ' + v.line + ')' : ' no leader') + (v.lord >= 0 ? ' under ' + (s.settlements.find((o) => o.id === v.lord)?.name ?? '?') : '') + (v.hall >= 0 ? ' hall' : '') + (v.wall === 2 ? ' walled' : v.wall === 1 ? ' wall ' + v.wallLeft + ' to go' : ''));
+  }
+  console.log('survived: ' + alive + '/' + SEEDS);
+}
+
+const table: Record<string, () => void> = { society, faith, invention,  viability, genes, deaths, capacity, settlements, selection, knowledge, conflict };
 (table[name] ?? viability)();

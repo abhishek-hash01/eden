@@ -21,6 +21,8 @@ export function generateWorld(cfg: SimConfig): World {
     woodCap: new Float32Array(n),
     waterDist: new Uint16Array(n),
     landId: new Uint16Array(n),
+    wall: new Int32Array(n),
+    enc: new Int32Array(n),
     struct: new Int32Array(n).fill(-1),
     farm: new Int32Array(n),
     drought: new Int32Array(n),
@@ -210,11 +212,19 @@ export function computeRegions(world: World) {
       if (i < n - w) visit(i + w);
     }
   }
+  computeWater(world);
+}
+
+/** The distance-to-drinkable-water field alone. Palisade stakes are in the way like rock is. Call when a stake goes up or comes down. */
+export function computeWater(world: World) {
+  const { w, h, biome, waterDist, wall } = world;
+  const n = w * h;
+  const queue = new Int32Array(n);
   // Drinkable = walkable tile that is a river or touches fresh water.
   waterDist.fill(NO_WATER);
   let qh = 0, qt = 0;
   for (let i = 0; i < n; i++) {
-    if (MOVE_COST[biome[i]] === 0) continue;
+    if (MOVE_COST[biome[i]] === 0 || wall[i] > 0) continue;
     const x = i % w;
     const drink = isFresh(biome[i]) ||
       (x > 0 && isFresh(biome[i - 1])) || (x < w - 1 && isFresh(biome[i + 1])) ||
@@ -225,7 +235,7 @@ export function computeRegions(world: World) {
     const i = queue[qh++];
     const d = waterDist[i] + 1;
     const x = i % w;
-    const visit = (j: number) => { if (waterDist[j] === NO_WATER && MOVE_COST[biome[j]] > 0) { waterDist[j] = d; queue[qt++] = j; } };
+    const visit = (j: number) => { if (waterDist[j] === NO_WATER && MOVE_COST[biome[j]] > 0 && wall[j] <= 0) { waterDist[j] = d; queue[qt++] = j; } };
     if (x > 0) visit(i - 1);
     if (x < w - 1) visit(i + 1);
     if (i >= w) visit(i - w);

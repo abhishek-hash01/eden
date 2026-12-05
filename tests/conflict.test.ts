@@ -164,7 +164,8 @@ describe('conflict between settlements', () => {
     let end;
     for (let y = 0; y < 30 && !end; y++) {
       run(sim, 480);
-      end = s.events.slice(before).find((e) => (e.type === 'peace' || e.type === 'warover') && [e.s, e.bn].sort().join() === [X.name, Y.name].sort().join());
+      // A war now also ends when one side gives in to the other.
+      end = s.events.slice(before).find((e) => (e.type === 'peace' || e.type === 'warover' || e.type === 'submit') && [e.s, e.bn].sort().join() === [X.name, Y.name].sort().join());
     }
     expect(end).toBeDefined();
     expect(end!.n).toBe(feud.dead);

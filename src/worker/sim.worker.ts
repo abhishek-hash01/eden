@@ -4,6 +4,8 @@ import { Simulation } from '../sim/sim';
 import { ticksPerYear } from '../sim/core/config';
 import { seasonOf } from '../sim/systems/vegetation';
 import { U_NAMES } from '../sim/systems/craft';
+import { CREED_COUNT } from '../sim/systems/belief';
+import { hallOf, isGate, subjectsOf, titleOf } from '../sim/systems/society';
 import type { SimEvent } from '../sim/core/state';
 import { SaveMeta, decodeState, encodeState, getSave, putSave } from '../save';
 import { AGENT_STRIDE, ExportMsg, FrameMsg, HistoryMsg, LayersMsg, LoadedMsg, SavedMsg, SkipMsg, SkipSummary, StructView, ToWorker, WorldMsg } from './protocol';
@@ -46,7 +48,7 @@ const livingSettlements = () => sim!.s.settlements.reduce((m, v) => m + (v.ended
 function startSkip(years: number) {
   if (!sim || skip || years <= 0) return;
   const s = sim.s, tpy = ticksPerYear(s.cfg);
-  const n: Record<string, number> = { founded: 0, abandoned: 0, merged: 0, war: 0, warDead: 0, invention: 0, records: 0, lostcraft: 0, sickDead: 0, plagueend: 0, famine: 0, prophetdead: 0 };
+  const n: Record<string, number> = { founded: 0, abandoned: 0, merged: 0, war: 0, warDead: 0, invention: 0, records: 0, lostcraft: 0, sickDead: 0, plagueend: 0, famine: 0, prophetdead: 0, leader: 0, succession: 0, hall: 0, walled: 0, submit: 0, revolt: 0, captive: 0 };
   const now = performance.now();
   skip = {
     fromTick: s.tick, toTick: (Math.floor(s.tick / tpy) + Math.round(years)) * tpy, started: now, lastPost: 0, lastFrame: now, stop: false,
@@ -55,7 +57,8 @@ function startSkip(years: number) {
   };
   sim.tap = (e: SimEvent) => {
     switch (e.type) {
-      case 'founded': case 'abandoned': case 'merged': case 'war': case 'lostcraft': case 'plagueend': case 'famine': case 'prophetdead': n[e.type]++; break;
+      case 'founded': case 'abandoned': case 'merged': case 'war': case 'lostcraft': case 'plagueend': case 'famine': case 'prophetdead':
+      case 'leader': case 'succession': case 'hall': case 'walled': case 'submit': case 'revolt': case 'captive': n[e.type]++; break;
       case 'invention': n.invention++; if (e.n) n.records++; break;
       case 'peace': case 'warover': n.warDead += e.n ?? 0; break;
       case 'death': if (e.s === 'sickness') n.sickDead++; break;
@@ -91,6 +94,7 @@ function finishSkip() {
     starved: sum((r) => r.starved) + (mid ? c.starved : 0) - k.base.starved, killed: sum((r) => r.killed) + (mid ? c.killed : 0) - k.base.killed, sickDead: k.n.sickDead,
     settlementsFrom: k.settlementsFrom, settlementsTo: livingSettlements(), founded: k.n.founded, abandoned: k.n.abandoned, merged: k.n.merged,
     wars: k.n.war, warDead: k.n.warDead,
+    leaders: k.n.leader + k.n.succession, halls: k.n.hall, walled: k.n.walled, submitted: k.n.submit, revolts: k.n.revolt, captured: k.n.captive,
     recipesFrom: k.recipesFrom, recipesTo: livingRecipes(), invented: k.n.invention, records: k.n.records, lostCrafts: k.n.lostcraft,
     farmersFrom: k.farmersFrom, farmersTo: c.knowers[0] ?? 0,
     believersFrom: k.believersFrom, believersTo: livingBelievers(), prophetsDied: k.n.prophetdead,
@@ -131,6 +135,8 @@ function postLayers() {
   const wood = new Uint8Array(n);
   const food = new Uint8Array(n);
   const farm = new Uint8Array(n);
+  const wall = new Uint8Array(n);
+  const ww = w.wall;
   const farmCap = sim.s.cfg.farmCap;
   const tickNow = sim.s.tick;
   for (let i = 0; i < n; i++) {
@@ -142,9 +148,11 @@ function postLayers() {
     else if (farm[i]) { const r = w.food[i] / fc; food[i] = r < 0.06 ? 0 : r < 0.3 ? 1 : 2; } // bare soil, green shoots, ripe
     else { const r = w.food[i] / fc; food[i] = r < 0.22 ? 0 : r < 0.72 ? 1 : 2; }
     if (w.drought[i] > tickNow && farm[i] === 0) food[i] = 3;
+    const k = ww[i];
+    if (k !== 0) wall[i] = k > 0 ? 1 : isGate(k) ? 3 : 2;
   }
-  const msg: LayersMsg = { t: 'layers', wood, food, farm };
-  ctx.postMessage(msg, [wood.buffer, food.buffer, farm.buffer]);
+  const msg: LayersMsg = { t: 'layers', wood, food, farm, wall };
+  ctx.postMessage(msg, [wood.buffer, food.buffer, farm.buffer, wall.buffer]);
 }
 
 function postFrame(quiet = false) {
@@ -162,9 +170,11 @@ function postFrame(quiet = false) {
   let believers = 0, praying = 0, prayAt = -1;
   const tpy = ticksPerYear(cfg);
   const prophets: FrameMsg['stats']['faith']['prophets'] = [];
-  const creeds = [0, 0, 0, 0, 0];
+  const creeds = new Array<number>(CREED_COUNT).fill(0);
+  let captives = 0;
   for (const a of s.agents) {
     if (a.faith >= 0.5) believers++;
+    if (a.master >= 0) captives++;
     if (a.prophet >= 0) prophets.push({ id: a.id, name: a.name, x: a.x, y: a.y, since: Math.floor(a.prophet / tpy) + 1 });
     if (a.creed > 0) creeds[a.creed]++;
     if (a.prayed >= 0) { praying++; if (prayAt < 0) prayAt = a.y * s.world.w + a.x; }
@@ -174,6 +184,16 @@ function postFrame(quiet = false) {
     if (f.war < 0) continue;
     const A = s.settlements.find((v) => v.id === f.a), B = s.settlements.find((v) => v.id === f.b);
     if (A && B) wars.push({ a: f.a, b: f.b, an: A.name, bn: B.name, dead: f.dead, year: Math.floor(f.war / ticksPerYear(cfg)) + 1 });
+  }
+  const rule: FrameMsg['stats']['rule'] = { leaders: 0, halls: 0, walled: 0, captives, realms: [] };
+  for (const v of s.settlements) {
+    if (v.ended >= 0) continue;
+    if (v.leader >= 0) rule.leaders++;
+    if (v.wall === 2) rule.walled++;
+    if (hallOf(sim, v)) rule.halls++;
+    if (v.leader < 0) continue;
+    const subjects = subjectsOf(sim, v.id);
+    if (subjects.length > 0) rule.realms.push({ id: v.id, name: v.name, ruler: v.leaderName, title: titleOf(sim, v), subjects: subjects.map((q) => q.name) });
   }
   if (fresh || now - lastCraft > 1000) {
     lastCraft = now;
@@ -187,7 +207,7 @@ function postFrame(quiet = false) {
       pop: s.agents.length, year: Math.floor(s.tick / ticksPerYear(cfg)), day: day % cfg.daysPerYear, season: seasonOf(cfg, s.tick),
       tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths, seed: cfg.seed,
       know: s.c.knowers.slice(), fields: s.c.fields, animals: s.animals.length, hunted: s.c.hunted, sick: s.c.sick, believers, praying, prayAt,
-      raids: s.c.raids, killed: s.c.killed, wars,
+      raids: s.c.raids, killed: s.c.killed, wars, rule,
       faith: { name: s.god.name, decree: s.god.decree, max: cfg.prophetMax, prophets, creeds, sermons: s.c.sermons, converted: s.c.converted, alms: s.c.alms },
       craft: { known: craftKnown, ever: s.recipes.length, tried: s.c.attempts, found: s.c.inventions, top: craftTop },
     },
@@ -205,7 +225,7 @@ function postFrame(quiet = false) {
   }
   if (s.c.structVersion !== sentStruct) {
     sentStruct = s.c.structVersion;
-    msg.structs = s.structures.map((st): StructView => ({ id: st.id, x: st.x, y: st.y, settlement: st.settlement, food: st.food }));
+    msg.structs = s.structures.map((st): StructView => ({ id: st.id, x: st.x, y: st.y, settlement: st.settlement, food: st.food, kind: st.kind, raising: st.kind === 2 && st.need > 0 }));
     msg.settlements = s.settlements.filter((v) => v.ended < 0);
   }
   if (inspectId >= 0 && (inspectDirty || now - lastInspect > 180)) { lastInspect = now; inspectDirty = false; sim.rebuildGrid(); msg.inspect = sim.inspect(inspectId); }

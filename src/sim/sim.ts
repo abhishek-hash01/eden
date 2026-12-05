@@ -1,6 +1,7 @@
 import { DEFAULT_CONFIG, SimConfig, ticksPerYear } from './core/config';
 import { rint, rnd, seedRng } from './core/rng';
-import { ACT_COUNT, ACT_NAMES, Act, Agent, Animal, Person, SimEvent, SimState, Structure, YearStats } from './core/state';
+import { ACT_COUNT, ACT_NAMES, Act, Agent, Animal, Person, Settlement, SimEvent, SimState, Structure, YearStats } from './core/state';
+import { subjectsOf, titleOf, yearlyRule } from './systems/society';
 import { findPrey, seedAnimals, stepAnimals } from './systems/animals';
 import { GENE_COUNT, lifespanYears, maturityYears, randomGenome } from './agents/genome';
 import { personName } from './agents/names';
@@ -62,7 +63,13 @@ export interface InspectData {
   relations: { ref: PersonRef; a: number; kind: string }[];
   memories: { year: number; k: string; s: string; who: string }[];
   family: { grandparents: PersonRef[]; siblings: PersonRef[]; grandchildren: PersonRef[]; lineage: PersonRef[]; descendants: number; living: number };
-  home: { id: number; food: number; settlement: string } | null;
+  home: { id: number; food: number; settlement: string; kind: number; lord: string } | null;
+  /** The settlement this person leads, what that makes them, how many of their family have led it in a row, and who answers to it. */
+  leads: { title: string; place: string; line: number; subjects: string[] } | null;
+  /** If they are held captive: by whom, for how many years so far, and where they were taken from. */
+  captive: { master: PersonRef | null; years: number; from: string } | null;
+  /** People this person holds captive. */
+  captives: PersonRef[];
   skillForage: number;
   skillBuild: number;
   knows: string[];
@@ -103,6 +110,14 @@ export class Simulation {
   /** Lookup caches for wars, rebuilt from state.feuds. */
   wars = new Set<number>();
   warring = new Set<number>();
+  /** For each settlement at war, the palisades (as enc values) whose gates are shut to its people. Rebuilt with the wars. */
+  shut = new Map<number, Set<number>>();
+  /** Who leads a settlement right now. Rebuilt from state.settlements. */
+  leaders = new Set<number>();
+  /** Stakes still to be set, by settlement. Rebuilt from world.wall when it changes. */
+  wallPlan = new Map<number, number[]>();
+  private setMap = new Map<number, Settlement>();
+  private setCount = -1;
   private agrid: Animal[][] = [];
   private grid: Agent[][] = [];
   private gw: number;
@@ -125,7 +140,6 @@ export class Simulation {
     for (const a of state.agents) { if (a.know === undefined) a.know = 0; while (a.scores.length < ACT_COUNT) a.scores.push(0); }
     if (!state.feuds) { state.feuds = []; state.c.raids = 0; state.c.killed = 0; }
     for (const a of state.agents) if (!a.grudge) { a.grudge = []; a.foe = -1; a.foeTick = 0; }
-    rebuildWars(this);
     // Worlds saved before people could make things: the old "storage" and "tools" discoveries no longer exist as ideas.
     if (!state.recipes) {
       state.recipes = [];
@@ -138,6 +152,15 @@ export class Simulation {
     // Worlds saved before the god could speak: no prophets, no commandment, no name.
     if (!state.god) { state.god = { name: '', decree: 0 }; state.c.sermons = 0; state.c.converted = 0; state.c.alms = 0; }
     for (const a of state.agents) { if (a.prophet === undefined) { a.prophet = -1; a.creed = 0; a.preachAt = 0; } while (a.scores.length < ACT_COUNT) a.scores.push(0); }
+    // Worlds saved before anyone led anyone: no leaders, halls, palisades, lords or captives.
+    if (!state.world.wall) { state.world.wall = new Int32Array(w * h); state.world.enc = new Int32Array(w * h); }
+    if (state.c.captured === undefined) { state.c.captured = 0; state.c.tribute = 0; }
+    for (const a of state.agents) { if (a.master === undefined) { a.master = -1; a.held = 0; a.from = -1; a.fleeAt = 0; } while (a.scores.length < ACT_COUNT) a.scores.push(0); }
+    for (const st of state.structures) if (st.need === undefined) st.need = 0;
+    for (const v of state.settlements) if (v.leader === undefined) { v.leader = -1; v.leaderName = ''; v.line = 0; v.lord = -1; v.hall = -1; v.wall = 0; v.wallLeft = 0; v.due = 0; v.paid = 0; }
+    for (const f of state.feuds) if (f.da === undefined) { f.da = 0; f.db = 0; }
+    for (const v of state.settlements) if (v.ended < 0 && v.leader >= 0) this.leaders.add(v.leader);
+    rebuildWars(this);
     for (const r of state.recipes) { this.recipeByCode.set(r.code, r.id); this.recipeTree.set(r.id, parse(r.code)); }
     for (const a of state.agents) recomputeBonus(a);
     this.pf = new Pathfinder(w * h);
@@ -171,7 +194,7 @@ export class Simulation {
       c: {
         nextAgent: 1, nextStruct: 1, nextSettlement: 1, births: 0, deaths: 0, starved: 0, thirst: 0, oldAge: 0, exposure: 0, other: 0,
         structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0, knowers: [0], common: 0, fields: 0, nextAnimal: 1, hunted: 0, animalStarved: 0, sick: 0, plagueCases: 0, plagueDead: 0, prayers: 0, answered: 0, faithMark: 0, raids: 0, killed: 0, sermons: 0, converted: 0, alms: 0,
-        attempts: 0, inventions: 0, crafted: 0, bestUse: new Array(U_COUNT).fill(0),
+        attempts: 0, inventions: 0, crafted: 0, bestUse: new Array(U_COUNT).fill(0), captured: 0, tribute: 0,
       },
       possessed: -1,
       god: { name: '', decree: 0 },
@@ -183,6 +206,27 @@ export class Simulation {
   }
 
   // ---------- caches ----------
+  /** A settlement by its id, living or ended. */
+  settlement(id: number): Settlement | undefined {
+    const list = this.s.settlements;
+    if (list.length !== this.setCount) {
+      this.setMap.clear();
+      for (const v of list) this.setMap.set(v.id, v);
+      this.setCount = list.length;
+    }
+    return this.setMap.get(id);
+  }
+
+  /** A path for this person. Gates of a settlement at war with theirs are shut to them. */
+  path(a: Agent, from: number, to: number, budget: number): number[] {
+    let shut: Set<number> | null = null;
+    if (this.shut.size > 0 && a.home >= 0) {
+      const st = this.structById.get(a.home);
+      if (st && st.settlement >= 0) shut = this.shut.get(st.settlement) ?? null;
+    }
+    return this.pf.find(this.s.world, from, to, budget, shut);
+  }
+
   recountLand() {
     this.landSize.fill(0);
     const land = this.s.world.landId;
@@ -269,7 +313,7 @@ export class Simulation {
       dueTick: -1, pregFather: -1, lastBirth: -1e9,
       act: Act.Idle, tx: o.x, ty: o.y, targetId: -1, path: [], work: 0, moveCd: 0, nextThink: s.tick + 1 + (id % 8),
       forageFail: 0, memFood: [], rel: [], mem: [], scores, controlled: false, skillForage: 0, skillBuild: 0, know: 0, sick: 0, immune: 0, faith: 0, prayed: -1, prophet: -1, creed: 0, preachAt: 0, grudge: [], foe: -1, foeTick: 0,
-      rec: [], items: [], stock: [0, 0, 0], bonus: new Array(U_COUNT).fill(0), craftAt: 0, tinkerAt: 0,
+      rec: [], items: [], stock: [0, 0, 0], bonus: new Array(U_COUNT).fill(0), craftAt: 0, tinkerAt: 0, master: -1, held: 0, from: -1, fleeAt: 0,
     };
     s.agents.push(a);
     this.byId.set(id, a);
@@ -418,7 +462,7 @@ export class Simulation {
     const mean: number[] = [];
     for (let g = 0; g < GENE_COUNT; g++) mean.push(0);
     let ageSum = 0;
-    let believers = 0, faithSum = 0, prophets = 0;
+    let believers = 0, faithSum = 0, prophets = 0, captives = 0;
     const creeds = new Array(CREED_COUNT).fill(0);
     const meanUse = new Array(U_COUNT).fill(0), maxUse = new Array(U_COUNT).fill(0);
     for (const a of s.agents) {
@@ -426,12 +470,23 @@ export class Simulation {
       faithSum += a.faith;
       if (a.faith >= 0.5) believers++;
       if (a.prophet >= 0) prophets++;
+      if (a.master >= 0) captives++;
       creeds[a.creed]++;
       for (let g = 0; g < GENE_COUNT; g++) mean[g] += a.genes[g];
       ageSum += ageYears(s.cfg, a, s.tick);
     }
     const pop = s.agents.length;
     const n = Math.max(1, pop);
+    let leaders = 0, subjects = 0, walled = 0, largest = 0, halls = 0, houses = 0;
+    const lords = new Set<number>();
+    for (const v of s.settlements) {
+      if (v.ended >= 0) continue;
+      if (v.leader >= 0) leaders++;
+      if (v.lord >= 0) { subjects++; lords.add(v.lord); }
+      if (v.wall === 2) walled++;
+      if (v.pop > largest) largest = v.pop;
+    }
+    for (const st of s.structures) { if (st.kind === 2 && st.need <= 0) halls++; else if (st.kind === 1) houses++; }
     for (let g = 0; g < GENE_COUNT; g++) mean[g] /= n;
     for (let k = 0; k < U_COUNT; k++) meanUse[k] /= n;
     const ys: YearStats = {
@@ -443,6 +498,7 @@ export class Simulation {
       prophets, creeds, sermons: c.sermons, converted: c.converted, alms: c.alms,
       raids: c.raids, killed: c.killed, wars: this.wars.size,
       recipes: s.recipes.reduce((m, r) => m + (r.knowers > 0 ? 1 : 0), 0), inventions: c.inventions, attempts: c.attempts, crafted: c.crafted, meanUse, maxUse,
+      leaders, realms: lords.size, subjects, captives, captured: c.captured, tribute: Math.round(c.tribute), halls, walled, houses, largest,
     };
     s.history.push(ys);
     // Chronicle entries derived from the year's real numbers.
@@ -460,7 +516,9 @@ export class Simulation {
     c.raids = c.killed = 0;
     c.sermons = c.converted = c.alms = 0;
     c.attempts = c.inventions = c.crafted = 0;
+    c.captured = c.tribute = 0;
     yearlyFeuds(this);
+    yearlyRule(this);
     // Belief, as counted in living heads this year.
     if (believers > 0 && !(c.faithMark & 1)) { c.faithMark |= 1; this.ev({ t: s.tick, type: 'faith', s: 'rise', n: believers }); }
     if (believers * 2 >= pop && pop >= 20 && !(c.faithMark & 2)) { c.faithMark |= 2; this.ev({ t: s.tick, type: 'faith', s: 'half', n: believers }); }
@@ -534,7 +592,7 @@ export class Simulation {
       return {
         ...base, alive: false, age: (p.died - p.born) / ticksPerYear(cfg), cause: p.cause, x: -1, y: -1, biome: '',
         full: 0, water: 0, energy: 0, health: 0, social: 0, invFood: 0, invWood: 0, act: 0, actName: '', scores: [],
-        pregnantDays: -1, partner: null, relations: [], memories: [], home: null, skillForage: 0, skillBuild: 0, knows: [], items: [], recipes: [], stock: '', grudges: [], faith: 0, prophet: false, creed: '', callable: false, praying: false, sickDays: 0, immune: false, controlled: false,
+        pregnantDays: -1, partner: null, relations: [], memories: [], home: null, leads: null, captive: null, captives: [], skillForage: 0, skillBuild: 0, knows: [], items: [], recipes: [], stock: '', grudges: [], faith: 0, prophet: false, creed: '', callable: false, praying: false, sickDays: 0, immune: false, controlled: false,
         ctx: { canDrink: false, tileFood: 0, tileWood: 0, near: '', partnerNear: false, canMate: false, canBuild: false, atHome: false, woodCost: cfg.hutWoodCost, canSow: false, farmer: false, field: false, prey: false, foe: '', loot: false, make: '', inventing: false, preach: '' },
       };
     }
@@ -570,6 +628,10 @@ export class Simulation {
     const adultNow = ageYears(cfg, a, s.tick) >= maturityYears(cfg, a.genes);
     const preachTo = a.faith >= 0.5 && (a.prophet >= 0 || a.creed === 4) ? findListener(this, a, 3) : undefined;
     const makeNow = cfg.invention > 0 && adultNow && a.rec.length > 0 ? wantToMake(this, a) : -1;
+    const lordSet = set && set.lord >= 0 ? this.settlement(set.lord) : undefined;
+    const led = this.leaders.has(a.id) ? s.settlements.find((v) => v.ended < 0 && v.leader === a.id) : undefined;
+    const captives: number[] = [];
+    for (const o of s.agents) if (o.alive && o.master === a.id) captives.push(o.id);
     const buildable = (b === Biome.Grass || b === Biome.Forest || b === Biome.Dry || b === Biome.Sand || b === Biome.Tundra) && world.struct[here] === -1;
     return {
       ...base, alive: true, age: ageYears(cfg, a, s.tick), cause: '', x: a.x, y: a.y, biome: BIOME_NAMES[b],
@@ -578,7 +640,10 @@ export class Simulation {
       pregnantDays: a.dueTick >= 0 ? Math.max(0, Math.ceil((a.dueTick - s.tick) / cfg.ticksPerDay)) : -1,
       partner: a.partner >= 0 ? this.ref(a.partner) : null,
       relations, memories,
-      home: home ? { id: home.id, food: home.food, settlement: set ? set.name : '' } : null,
+      home: home ? { id: home.id, food: home.food, settlement: set ? set.name : '', kind: home.kind, lord: lordSet ? lordSet.name : '' } : null,
+      leads: led ? { title: titleOf(this, led), place: led.name, line: led.line, subjects: subjectsOf(this, led.id).map((v) => v.name) } : null,
+      captive: a.master >= 0 ? { master: this.ref(a.master), years: (s.tick - a.held) / ticksPerYear(cfg), from: this.settlement(a.from)?.name ?? '' } : null,
+      captives: this.refs(captives),
       skillForage: a.skillForage, skillBuild: a.skillBuild, knows: K_NAMES.filter((_, k) => (a.know >> k) & 1), grudges,
       items: a.items.map((it) => { const r = s.recipes[it.r]; let b = 0; for (let k = 1; k < U_COUNT; k++) if (it.u[k] > it.u[b]) b = k; return { name: r.name, how: r.how, use: U_NAMES[b], v: it.u[b], uses: it.u.slice() }; }),
       recipes: a.rec.map((id) => { const r = s.recipes[id]; return { id, name: r.name, how: r.how, knowers: r.knowers, by: r.byName, year: this.year(r.t) }; }),
@@ -597,7 +662,7 @@ export class Simulation {
     };
   }
 
-  /** Packs living agents into buf (stride 10: id, x, y, stage, sex, skin, hair, act, settlement, sick). Returns the count written. */
+  /** Packs living agents into buf (stride 10: id, x, y, stage, sex, skin, hair, act, settlement, flags). Returns the count written. */
   writeAgents(buf: Float32Array): number {
     const s = this.s;
     const cfg = s.cfg;
@@ -616,7 +681,7 @@ export class Simulation {
       buf[o++] = a.act === Act.Sleep && a.path.length === 0 ? -1 : a.act;
       const home = a.home >= 0 ? this.structById.get(a.home) : undefined;
       buf[o++] = home ? home.settlement : -1;
-      buf[o++] = (a.sick > 0 ? 1 : 0) + (a.prayed >= 0 || a.act === Act.Pray ? 2 : 0) + (a.act === Act.Fight ? 4 : 0) + (a.prophet >= 0 ? 8 : 0);
+      buf[o++] = (a.sick > 0 ? 1 : 0) + (a.prayed >= 0 || a.act === Act.Pray ? 2 : 0) + (a.act === Act.Fight ? 4 : 0) + (a.prophet >= 0 ? 8 : 0) + (a.master >= 0 ? 16 : 0) + (this.leaders.has(a.id) ? 32 : 0);
     }
     return o / 10;
   }
@@ -638,8 +703,10 @@ export class Simulation {
     for (const a of s.agents) {
       mix(a.id); mix(a.x); mix(a.y); mix(a.act);
       mix(a.full * 1e6); mix(a.water * 1e6); mix(a.energy * 1e6); mix(a.health * 1e6);
-      mix(a.invFood * 1e4); mix(a.partner); mix(a.home); mix(a.know); mix(a.sick); mix(a.faith * 1e6); mix(a.grudge.length); mix(a.foe); mix(a.items.length); mix(a.rec.length); mix(a.creed); mix(a.prophet);
+      mix(a.invFood * 1e4); mix(a.partner); mix(a.home); mix(a.know); mix(a.sick); mix(a.faith * 1e6); mix(a.grudge.length); mix(a.foe); mix(a.items.length); mix(a.rec.length); mix(a.creed); mix(a.prophet); mix(a.master);
     }
+    for (const v of s.settlements) { mix(v.leader); mix(v.lord); mix(v.hall); mix(v.wall); mix(v.wallLeft); mix(v.due * 100); }
+    for (const st of s.structures) { mix(st.kind); mix(st.need * 100); }
     const food = s.world.food;
     let fs = 0;
     for (let i = 0; i < food.length; i++) fs += food[i];

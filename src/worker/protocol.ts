@@ -36,9 +36,11 @@ export interface LayersMsg {
   wood: Uint8Array; // 0..3 density level
   food: Uint8Array; // 0 stripped bare, 1 normal, 2 lush, 3 parched by drought
   farm: Uint8Array; // 1 where the tile is a sown field
+  wall: Uint8Array; // palisades: 1 a stake standing, 2 a stake marked out but not yet set, 3 a gap left as a gate
 }
 
-export interface StructView { id: number; x: number; y: number; settlement: number; food: number }
+/** kind: 0 hut, 1 house, 2 hall. raising: a hall that still needs wood carried to it. */
+export interface StructView { id: number; x: number; y: number; settlement: number; food: number; kind: number; raising: boolean }
 
 export interface FrameStats {
   pop: number;
@@ -65,12 +67,14 @@ export interface FrameStats {
   craft: { known: number; ever: number; tried: number; found: number; top: { name: string; how: string; knowers: number; use: string }[] };
   /** The god's own following: the name people use, the commandment in force, the prophets, and what preaching did this year. */
   faith: { name: string; decree: number; max: number; prophets: { id: number; name: string; x: number; y: number; since: number }[]; creeds: number[]; sermons: number; converted: number; alms: number };
+  /** Rule, counted from the settlements and people as they are: led settlements, halls standing, closed palisades, people held captive, and each settlement that others answer to. */
+  rule: { leaders: number; halls: number; walled: number; captives: number; realms: { id: number; name: string; ruler: string; title: string; subjects: string[] }[] };
   /** Wars under way: settlement ids and names, and those killed in each so far. */
   wars: { a: number; b: number; an: string; bn: string; dead: number; year: number }[];
 }
 
 /** Per-agent stride in FrameMsg.agents. */
-export const AGENT_STRIDE = 10; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement, flags (1 sick, 2 praying, 4 fighting, 8 prophet)
+export const AGENT_STRIDE = 10; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement, flags (1 sick, 2 praying, 4 fighting, 8 prophet, 16 held captive, 32 leads a settlement)
 
 export interface FrameMsg {
   t: 'frame';
@@ -104,6 +108,8 @@ export interface SkipSummary {
   births: number; deaths: number; starved: number; killed: number; sickDead: number;
   settlementsFrom: number; settlementsTo: number; founded: number; abandoned: number; merged: number;
   wars: number; warDead: number;
+  /** Rule: leaders chosen or followed by a child, halls raised, palisades closed, settlements that gave in to another, risings against a lord, people taken captive. */
+  leaders: number; halls: number; walled: number; submitted: number; revolts: number; captured: number;
   recipesFrom: number; recipesTo: number; invented: number; records: number; lostCrafts: number;
   farmersFrom: number; farmersTo: number;
   believersFrom: number; believersTo: number; prophetsDied: number;

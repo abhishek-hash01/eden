@@ -176,6 +176,43 @@ export interface SimConfig {
   useStore: number; // hut store: 1 + useStore x the best score among its owners
   useWarm: number; // share of cold damage a perfect garment would stop
   useCook: number; // meal value: 1 + useCook x score
+
+  // rule: leaders, halls, palisades, kingdoms, captives (systems/society.ts)
+  society: number; // 0 = none of it ever arises
+  leaderMinPop: number; // people a settlement needs before anyone leads it
+  leaderStanding: number; // summed regard of the other adults that makes someone its leader
+  hallMinPop: number; // people before a leader has a hall raised
+  hallWood: number;
+  hallStore: number; // food a hall holds
+  hallShare: number; // a household gives to the hall once its own store is this full (share of what it can hold)
+  hallThanks: number; // regard for the leader gained by someone who eats from the hall
+  houseWood: number; // wood to make a hut a house
+  houseStore: number; // a house stores this many times what a hut does
+  houseFull: number; // how full a hut's store must be before its owners think of enlarging it
+  houseMin: number; // owners and dependent children it must shelter
+  workUrge: number; // how strongly a fed adult wants to carry wood to the settlement's works, against gathering and company
+  workFear: number; // times that while the settlement is at war
+  workTicks: number; // time to hand over wood or set one stake
+  wallMinPop: number;
+  wallFear: number; // hostility with any other settlement at which a leader has a palisade begun
+  wallMargin: number; // tiles between the outermost huts and the stakes
+  wallWood: number; // wood per stake
+  wallDeter: number; // how much less a hut inside a palisade tempts a thief (everyone there will know who did it)
+  submitDead: number; // people lost in a war (killed or carried off) before a side will give in
+  submitRatio: number; // ... and how many times the enemy's losses that must be
+  tributeHead: number; // food owed to the lord per person per year
+  tributeGrudge: number; // hostility toward the lord per unit of food carried to them
+  revoltOdds: number; // a subject breaks away once it has this many times its lord's people
+  revoltAnger: number; // ... and this much hostility toward it
+  captureHealth: number; // an enemy beaten below this health may be taken alive
+  captureChance: number;
+  captiveYears: number; // years after which a captive is let go
+  captiveRation: number; // hunger urgency above which a captive may eat from the master's store
+  watchReach: number; // tiles within which a free adult of the household's settlement sees a captive
+  escapeUrge: number;
+  escapeDist: number; // tiles from the master's hut at which a captive is out of reach
+  escapeRestDays: number; // between attempts to run
+  creedFree: number; // how far "Hold no one captive" lowers the chance of taking a captive, at full faith
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
@@ -339,6 +376,41 @@ export const DEFAULT_CONFIG: SimConfig = {
   useStore: 2,
   useWarm: 0.7,
   useCook: 0.3,
+
+  society: 1,
+  leaderMinPop: 20,
+  leaderStanding: 3,
+  hallMinPop: 28,
+  hallWood: 24,
+  hallStore: 300,
+  hallShare: 0.5,
+  hallThanks: 0.04,
+  houseWood: 12,
+  houseStore: 2,
+  houseFull: 0.6,
+  houseMin: 4,
+  workUrge: 0.5, workFear: 1.3,
+  workTicks: 4,
+  wallMinPop: 30,
+  wallFear: 0.3,
+  wallMargin: 2,
+  wallWood: 2,
+  wallDeter: 0.35,
+  submitDead: 5,
+  submitRatio: 1.5,
+  tributeHead: 1,
+  tributeGrudge: 0.01,
+  revoltOdds: 1.2,
+  revoltAnger: 0.5,
+  captureHealth: 0.45,
+  captureChance: 0.6,
+  captiveYears: 8,
+  captiveRation: 0.5,
+  watchReach: 5,
+  escapeUrge: 0.4,
+  escapeDist: 25,
+  escapeRestDays: 40,
+  creedFree: 0.9,
 };
 
 export const ticksPerYear = (c: SimConfig) => c.ticksPerDay * c.daysPerYear;

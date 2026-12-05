@@ -34,6 +34,8 @@ export class Renderer {
   pos = new Map<number, { x: number; y: number; tick: number; moving: boolean }>();
   frameNo = 0;
   structs: StructView[] = [];
+  /** Palisade tiles as the simulation has them: tile index * 4 + (1 stake standing, 2 stake marked out, 3 gate). A new array whenever they change. */
+  walls: number[] = [];
   structAt = new Map<number, StructView>();
   settlements: Settlement[] = [];
   effects: Effect[] = [];
@@ -99,6 +101,33 @@ export class Renderer {
     } else for (const c of this.chunks) c.dirty = true;
   }
 
+  /** A hall: a long roof in the settlement's colour over timber walls. While it is being raised, only its posts and ridge. */
+  private drawHall(ctx: CanvasRenderingContext2D, s: StructView, z: number, ox: number, oy: number) {
+    const cx = (s.x + 0.5) * TS * z + ox, base = (s.y + 1) * TS * z + oy;
+    if (z < 0.9) { ctx.fillStyle = s.raising ? '#8a7350' : '#f0d58a'; ctx.fillRect(Math.round(cx - 2), Math.round(base - 4), 5, 4); return; }
+    const w = TS * 2 * z, h = TS * 1.5 * z;
+    const x = Math.round(cx - w / 2), y = Math.round(base - h);
+    const u = Math.max(1, Math.round(z * 0.8));
+    if (s.raising) {
+      ctx.fillStyle = '#8c6a3e';
+      for (const f of [0, 0.33, 0.66, 1]) ctx.fillRect(Math.round(x + (w - u) * f), Math.round(y + h * 0.4), u, Math.round(h * 0.6));
+      ctx.fillRect(x, Math.round(y + h * 0.4), Math.round(w), u);
+      return;
+    }
+    ctx.fillStyle = '#6b4f30';
+    ctx.fillRect(x, Math.round(y + h * 0.5), Math.round(w), Math.round(h * 0.5));
+    ctx.fillStyle = TRIBE[tribeIndex(s.settlement)] ?? '#c9a85a';
+    ctx.beginPath();
+    ctx.moveTo(x - z, y + h * 0.58); ctx.lineTo(x + w * 0.16, y); ctx.lineTo(x + w * 0.84, y); ctx.lineTo(x + w + z, y + h * 0.58);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(Math.round(x + w * 0.16), y, Math.round(w * 0.68), u);
+    ctx.fillRect(x - Math.round(z), Math.round(y + h * 0.58) - u, Math.round(w + 2 * z), u);
+    ctx.fillStyle = '#24170d';
+    ctx.fillRect(Math.round(cx - z * 1.3), Math.round(base - h * 0.32), Math.round(z * 2.6), Math.round(h * 0.32));
+  }
+
   setLayers(m: LayersMsg) {
     const v = this.view;
     if (!v) return;
@@ -113,6 +142,11 @@ export class Renderer {
     v.wood = m.wood;
     v.food = m.food;
     v.farm = m.farm;
+    const walls: number[] = [];
+    for (let i = 0; i < w * h; i++) if (m.wall[i] !== 0) walls.push(i * 4 + m.wall[i]);
+    let same = walls.length === this.walls.length;
+    for (let k = 0; same && k < walls.length; k++) same = walls[k] === this.walls[k];
+    if (!same) this.walls = walls;
   }
 
   setFrame(m: FrameMsg) {
@@ -277,13 +311,36 @@ export class Renderer {
     // Visible tile bounds (with margin).
     const tx0 = -ox / z / TS - 2, tx1 = (W - ox) / z / TS + 2, ty0 = -oy / z / TS - 2, ty1 = (H - oy) / z / TS + 2;
 
-    // Huts.
+    // Palisades: every stake that stands, the ones marked out and not yet set, and the gaps left as gates.
+    const tpx = TS * z, cell = Math.max(1, Math.round(tpx));
+    for (const k of this.walls) {
+      const i = k >> 2, kind = k & 3;
+      const x = i % v.w, y = (i / v.w) | 0;
+      if (x < tx0 || x > tx1 || y < ty0 || y > ty1) continue;
+      const sx = Math.round(x * tpx + ox), sy = Math.round(y * tpx + oy);
+      if (kind === 1) {
+        const lift = Math.round(tpx * 0.3);
+        ctx.fillStyle = '#4e3620';
+        ctx.fillRect(sx, sy - lift, cell, cell + lift);
+        ctx.fillStyle = '#8c6a3e';
+        ctx.fillRect(sx, sy - lift, cell, Math.max(1, Math.round(tpx * 0.35)));
+        if (z >= 2) { ctx.fillStyle = 'rgba(30,18,8,0.55)'; const u = Math.max(1, Math.round(z * 0.4)); ctx.fillRect(sx + Math.round(cell / 3), sy - lift, u, cell + lift); ctx.fillRect(sx + Math.round((cell * 2) / 3), sy - lift, u, cell + lift); }
+      } else if (z >= 1.4) {
+        const u = Math.max(1, Math.round(tpx * 0.22));
+        if (kind === 2) { ctx.fillStyle = 'rgba(244,226,180,0.6)'; ctx.fillRect(sx + ((cell - u) >> 1), sy + ((cell - u) >> 1), u, u); }
+        else { ctx.fillStyle = '#8c6a3e'; ctx.fillRect(sx, sy, u, cell); ctx.fillRect(sx + cell - u, sy, u, cell); }
+      }
+    }
+
+    // Huts, houses (the same hut drawn larger) and halls.
     const hutPx = HUT * z;
     for (const s of this.structs) {
       if (s.x < tx0 || s.x > tx1 || s.y < ty0 || s.y > ty1) continue;
-      const sx = Math.round((s.x * TS - 0.5) * z + ox), sy = Math.round((s.y * TS - 1.5) * z + oy);
-      if (z < 0.9) { ctx.fillStyle = '#c9a85a'; ctx.fillRect(sx, sy, Math.max(2, hutPx * 0.8), Math.max(2, hutPx * 0.8)); }
-      else ctx.drawImage(this.sprites.huts, tribeIndex(s.settlement) * HUT, 0, HUT, HUT, sx, sy, Math.round(hutPx), Math.round(hutPx));
+      if (s.kind === 2) { this.drawHall(ctx, s, z, ox, oy); continue; }
+      const big = s.kind === 1 ? 1.4 : 1;
+      const sx = Math.round((s.x * TS - 0.5) * z + ox - (hutPx * (big - 1)) / 2), sy = Math.round((s.y * TS - 1.5) * z + oy - hutPx * (big - 1));
+      if (z < 0.9) { ctx.fillStyle = '#c9a85a'; ctx.fillRect(sx, sy, Math.max(2, hutPx * 0.8 * big), Math.max(2, hutPx * 0.8 * big)); }
+      else ctx.drawImage(this.sprites.huts, tribeIndex(s.settlement) * HUT, 0, HUT, HUT, sx, sy, Math.round(hutPx * big), Math.round(hutPx * big));
     }
 
     // Wild animals: small grazers, drawn straight from their positions in the simulation.
@@ -406,6 +463,21 @@ export class Renderer {
         ctx.fillStyle = '#ffe08a';
         ctx.fillRect(cx - hw, top, hw * 2, u); ctx.fillRect(cx - hw, top + u * 2, hw * 2, u);
         ctx.fillRect(cx - hw - u, top + u, u, u); ctx.fillRect(cx + hw, top + u, u, u);
+      }
+      if (flags & 32) {
+        // Leads a settlement: a pale band with three points, for as long as they do.
+        const u = Math.max(1, Math.round(z * 0.5));
+        const cx = Math.round(wx * z + ox), top = dots ? Math.round(wy * z + oy - 6) : Math.round((wy - SPR_H - 1.5) * z + oy);
+        const hw = dots ? 2 : Math.max(2, Math.round(z * 1.7));
+        ctx.fillStyle = '#f2f4fa';
+        ctx.fillRect(cx - hw, top, hw * 2, u);
+        ctx.fillRect(cx - hw, top - u, u, u); ctx.fillRect(cx - (u >> 1), top - u, u, u); ctx.fillRect(cx + hw - u, top - u, u, u);
+      }
+      if (flags & 16) {
+        // Held captive: a grey bar at the feet, until they are free.
+        ctx.fillStyle = '#a3a5ae';
+        if (dots) ctx.fillRect(Math.round(wx * z + ox - 2), Math.round(wy * z + oy + 2), 4, 1);
+        else ctx.fillRect(Math.round((wx - SPR_W / 2) * z + ox), Math.round((wy + 1.5) * z + oy), Math.round(SPR_W * z), Math.max(1, Math.round(z * 0.6)));
       }
       if (id === this.selectedId) {
         ctx.strokeStyle = 'rgba(255,240,170,0.95)';

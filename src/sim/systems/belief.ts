@@ -16,9 +16,9 @@ export const believes = (a: Agent) => a.faith >= 0.5;
 // The god can speak to a few people. Each becomes a prophet: sure of what they heard, and driven to tell others.
 // The god can also give one commandment. Only prophets hear it; everyone else holds it only if someone who holds
 // it passed it on to them, and follows it only as far as they believe.
-export const enum Creed { None, Share, Peace, Multiply, Tell }
-export const CREED_COUNT = 5;
-export const CREED_NAMES = ['', 'Feed the hungry', 'Shed no blood', 'Fill the earth', 'Carry the word'];
+export const enum Creed { None, Share, Peace, Multiply, Tell, Free }
+export const CREED_COUNT = 6;
+export const CREED_NAMES = ['', 'Feed the hungry', 'Shed no blood', 'Fill the earth', 'Carry the word', 'Hold no one captive'];
 /** What each commandment does, as the rules apply it. Shown to the player as written. */
 export const CREED_RULES = [
   'No commandment. Believers believe, and nothing more is asked of them.',
@@ -26,6 +26,7 @@ export const CREED_RULES = [
   'Followers are far less willing to fight or to steal, even when wronged or starving.',
   'Followers want children more than others do.',
   'Every follower preaches, not only the prophets, though less well.',
+  'A follower who beats an enemy in a war rarely takes them captive, and one who holds captives lets them go.',
 ];
 
 export const isProphet = (a: Agent) => a.prophet >= 0;

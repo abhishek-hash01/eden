@@ -41,6 +41,8 @@ export interface World {
   struct: Int32Array; // structure id on tile, -1 none
   drought: Int32Array; // tick until which nothing much grows here, 0 = none
   farm: Int32Array; // 0 = wild; otherwise 1 + the tick the field was last sown or harvested by a farmer
+  wall: Int32Array; // palisades: 0 none, settlement id + 1 a stake standing, negative = planned or a gate (see systems/society.ts)
+  enc: Int32Array; // ground inside a palisade: settlement id + 1 once it is closed, negative while it is being built
   version: number; // bumped when terrain changes
 }
 

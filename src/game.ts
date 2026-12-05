@@ -42,7 +42,9 @@ export const SPEED_LABELS = ['❚❚', '1×', '4×', '16×', 'MAX'];
 
 export interface ChronLine { t: number; year: number; text: string; kind: string; routine: boolean; x?: number; y?: number; a?: number; b?: number }
 
-const ROUTINE = new Set(['birth', 'death', 'bond', 'hut', 'stillbirth', 'raid']);
+const ROUTINE = new Set(['birth', 'death', 'bond', 'hut', 'stillbirth', 'raid', 'house', 'freed']);
+const NTH = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+export const nth = (n: number) => NTH[n] ?? `${n}th`;
 const KNOW: Record<string, string> = { farming: 'farming' };
 /** "a blade of stone", "an axe of stone and wood". Names of made things come from the simulation; only the article is added here. */
 export const aThing = (name: string) => (name.startsWith('a ') ? name : `${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name}`);
@@ -56,7 +58,25 @@ export function describe(e: SimEvent, god = ''): string {
     case 'first':
       return e.s === 'birth' ? `${e.an} is born: the first child of this world.` : e.s === 'death' ? `${e.an} is the first to die, of ${e.bn}, aged ${e.n}.`
         : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : e.s === 'field' ? `${e.an} puts seed in the ground: the first sown field.` : e.s === 'hunt' ? `${e.an} brings down a wild animal: the first hunt.` : e.s === 'prayer' ? `${e.an}, in trouble, asks the unseen for help: the first prayer.`
-        : e.s === 'raid' ? `${e.an}, starving, takes food from another's hut: the first theft.` : e.s === 'killing' ? `${e.an} strikes ${e.bn} dead: the first time one person has killed another.` : `${e.an} raises the first hut.`;
+        : e.s === 'raid' ? `${e.an}, starving, takes food from another's hut: the first theft.` : e.s === 'killing' ? `${e.an} strikes ${e.bn} dead: the first time one person has killed another.`
+        : e.s === 'hall' ? `${e.bn} raises a hall${e.an ? ` at ${e.an}'s word` : ''}: the first building in this world that is no one's home.` : e.s === 'house' ? `${e.an} builds a hut into something larger: the first house.`
+        : e.s === 'wall' ? `${e.bn} closes a palisade of ${e.n} stakes around itself: the first walled settlement.` : e.s === 'realm' ? `${e.an} of ${e.bn} is the first to rule a settlement other than their own.`
+        : e.s === 'captive' ? `${e.an} takes ${e.bn} alive instead of killing them: the first captive.` : `${e.an} raises the first hut.`;
+    case 'leader': return e.bn ? `${e.bn} left no grown child in ${e.s}. Its people now look to ${e.an}.` : `The people of ${e.s} have come to look to one of their own. ${e.an} leads them: ${e.n} of them think well of ${e.an}, more than of anyone else.`;
+    case 'succession': return `${e.bn} of ${e.s} is gone, and ${e.an}, their eldest child there, leads in their place: the ${nth(e.n ?? 2)} of that family to lead.`;
+    case 'leaderless': return `${e.bn} is gone and ${e.s} has no leader.`;
+    case 'hall': return `The people of ${e.s} have raised a hall${e.an ? ` at ${e.an}'s word` : ''}. What households can spare is kept there for those with nothing at home.`;
+    case 'house': return `${e.an} builds their hut into a house.`;
+    case 'wallbegun': return `${e.an} of ${e.s} has a palisade marked out around the settlement: ${e.n} stakes to cut, carry and set.`;
+    case 'walled': return `The palisade of ${e.s} is closed: ${e.n} stakes. Its gates are shut to anyone it is at war with.`;
+    case 'submit': return `${e.s} has lost too many to ${e.bn} and gives in. It answers to ${e.an} now and owes food every year.`;
+    case 'realm': return `${e.an} of ${e.s} now rules ${e.n} settlements.`;
+    case 'revolt': return `${e.s} has outgrown ${e.bn} and resents what it carries there. It pays no more, and the two are at war.`;
+    case 'free': return e.n === 1 ? `${e.bn} has no leader, and ${e.s} answers to no one any more.` : `${e.bn || 'Its lord'} is no more, and ${e.s} answers to no one.`;
+    case 'captive': return `${e.an} takes ${e.bn}${e.s ? ` of ${e.s}` : ''} alive in the war, to work for their household.`;
+    case 'freed':
+      return e.s === 'escaped' ? `${e.an} gets away from ${e.bn}'s household and is free.` : e.s === 'served' ? `${e.an} has served their years in ${e.bn}'s household and is let go.`
+        : e.s === 'creed' ? `${e.bn}, told to hold no one captive, lets ${e.an} go.` : e.s === 'peace' ? `${e.an} is set free: their people won the war.` : `No one is left of the household that held ${e.an}. They walk free.`;
     case 'founded': return `The settlement of ${e.s} is founded.`;
     case 'abandoned': return `${e.s} lies abandoned. At its height ${e.n} lived there.`;
     case 'merged': return `${e.s} and ${e.bn} have grown together. They are one settlement now, called ${e.bn}.`;

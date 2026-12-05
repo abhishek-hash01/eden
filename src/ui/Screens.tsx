@@ -86,7 +86,7 @@ export function Guide({ game, onClose }: { game: Game; onClose: () => void }) {
     <div class="modal-back" onClick={onClose}>
       <div class="panel modal guide" onClick={(e) => e.stopPropagation()}>
         <div class="panel-head"><span class="panel-title">How to play</span><button class="x" onClick={onClose}>×</button></div>
-        <p>Nobody in this world is told what to do. Each person weighs hunger, thirst, tiredness, company and danger against their inherited nature and picks what to do next. Villages, families, tools, beliefs and wars are things they arrive at. You decide what kind of god watches them.</p>
+        <p>Nobody in this world is told what to do. Each person weighs hunger, thirst, tiredness, company and danger against their inherited nature and picks what to do next. Villages, leaders, halls, palisades, kingdoms, captives, tools, beliefs and wars are things they arrive at, when they arrive at them. You decide what kind of god watches them.</p>
         <div class="guide-grid">
           <div>
             <div class="sub">Look</div>
@@ -198,6 +198,7 @@ export function SkipSummaryPanel({ game, s, open }: { game: Game; s: SkipSummary
           <Fact label="Born and died">{num(s.births)} born, {num(s.deaths)} died<span class="muted"> · {num(s.starved)} of hunger{s.killed > 0 ? `, ${num(s.killed)} killed by other people` : ''}{s.sickDead > 0 ? `, ${num(s.sickDead)} of sickness` : ''}</span></Fact>
           <Fact label="Settlements">{arrow(s.settlementsFrom, s.settlementsTo)}<span class="muted"> · {s.founded} founded, {s.abandoned} abandoned{s.merged > 0 ? `, ${s.merged} grew together` : ''}</span></Fact>
           {(s.wars > 0 || s.warDead > 0) && <Fact label="Wars">{s.wars} begun<span class="muted"> · {num(s.warDead)} killed in the wars that ended</span></Fact>}
+          {(s.leaders > 0 || s.halls > 0 || s.walled > 0 || s.captured > 0) && <Fact label="Rule">{s.leaders} came to lead a settlement<span class="muted"> · {s.halls} halls raised, {s.walled} palisades closed{s.submitted > 0 ? `, ${s.submitted} ${s.submitted === 1 ? 'settlement' : 'settlements'} gave in to another` : ''}{s.revolts > 0 ? `, ${s.revolts} rose against a lord` : ''}{s.captured > 0 ? `, ${num(s.captured)} people taken captive` : ''}</span></Fact>}
           <Fact label="Ways of making things">{arrow(s.recipesFrom, s.recipesTo)} known<span class="muted"> · {s.invented} worked out for the first time{s.records > 0 ? `, ${s.records} of them better than anything before` : ''}, {s.lostCrafts} lost with the last who knew them</span></Fact>
           {(s.farmersFrom > 0 || s.farmersTo > 0) && <Fact label="People who can farm">{arrow(s.farmersFrom, s.farmersTo)}</Fact>}
           {(s.believersFrom > 0 || s.believersTo > 0 || s.prophetsDied > 0) && <Fact label="Believers">{arrow(s.believersFrom, s.believersTo)}{s.prophetsDied > 0 && <span class="muted"> · {s.prophetsDied} of your prophets died</span>}</Fact>}
@@ -325,6 +326,10 @@ export function Chart({ title, xs, ys, hover, setHover, per }: { title: string; 
 const SERIES: { title: string; get: (r: YearStats) => number; per?: boolean; short: string }[] = [
   { title: 'People alive', short: 'People', get: (r) => r.pop },
   { title: 'Settlements', short: 'Settlements', get: (r) => r.settlements },
+  { title: 'People in the largest settlement', short: 'Largest', get: (r) => r.largest ?? 0 },
+  { title: 'Settlements with a leader', short: 'Leaders', get: (r) => r.leaders ?? 0 },
+  { title: 'Settlements that answer to another', short: 'Subjects', get: (r) => r.subjects ?? 0 },
+  { title: 'People held captive', short: 'Captives', get: (r) => r.captives ?? 0 },
   { title: 'Ways of making things that someone alive knows', short: 'Ways of making', get: (r) => r.recipes },
   { title: 'People who know how to farm', short: 'Farmers', get: (r) => r.know[0] ?? 0 },
   { title: 'Believers', short: 'Believers', get: (r) => r.believers },

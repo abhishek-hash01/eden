@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { Game, SPEED_LABELS, TOOLS, aThing } from '../game';
+import { Game, SPEED_LABELS, TOOLS, aThing, nth } from '../game';
 import { DEFAULT_CONFIG, SEASON_NAMES, SimConfig } from '../sim/core/config';
 import { ACT_NAMES } from '../sim/core/state';
 import { GENE_NAMES } from '../sim/agents/genome';
@@ -90,7 +90,7 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
     <div class="panel inspector">
       <div class="insp-head">
         <div>
-          <div class="insp-name">{d.name}{d.alive ? '' : ' †'}{d.prophet && <span class="badge" title="You have spoken to this person. They are sure of you for life and preach to others.">prophet</span>}</div>
+          <div class="insp-name">{d.name}{d.alive ? '' : ' †'}{d.prophet && <span class="badge" title="You have spoken to this person. They are sure of you for life and preach to others.">prophet</span>}{d.leads && <span class="badge pale" title="The people of their settlement think better of them than of anyone else, or they followed a parent who led it.">{d.leads.title}</span>}{d.captive && <span class="badge grey" title="Taken alive in a war and held in another household.">captive</span>}</div>
           {d.alive
             ? <div class="muted">{stage} · {d.sex === 0 ? 'female' : 'male'} · {Math.floor(d.age)} years · generation {d.gen}</div>
             : <div class="muted">{d.sex === 0 ? 'Woman' : 'Man'} of generation {d.gen} · born {yearText(d.bornYear)} · died of {d.cause}, aged {Math.floor(d.age)}</div>}
@@ -120,7 +120,18 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
       {tab === 'life' && (
         <div class="tab-body">
           <div class="kv"><span>Carrying</span><span>{d.invFood.toFixed(1)} food · {d.invWood.toFixed(1)} wood</span></div>
-          <div class="kv"><span>Home</span><span>{d.home ? `${d.home.settlement || 'a lone hut'} · ${d.home.food.toFixed(0)} food stored` : 'none'}</span></div>
+          <div class="kv"><span>Home</span><span>{d.home ? `${d.home.kind === 1 ? 'a house in ' : ''}${d.home.settlement || 'a lone hut'}${d.home.lord ? `, which answers to ${d.home.lord}` : ''} · ${d.home.food.toFixed(0)} food stored` : 'none'}</span></div>
+          {d.leads && (
+            <div class="kv top" title="A settlement's leader is the adult its own people think best of. When a leader dies, their eldest grown child living there follows them. A leader has a hall raised, and a palisade when the settlement has been robbed or fought.">
+              <span>Leads</span><span>{d.leads.place}{d.leads.line > 1 ? `, the ${nth(d.leads.line)} of their family to lead it` : ''}{d.leads.subjects.length > 0 ? ` · ${d.leads.subjects.join(', ')} ${d.leads.subjects.length === 1 ? 'answers' : 'answer'} to them` : ''}</span>
+            </div>
+          )}
+          {d.captive && (
+            <div class="kv top" title="Taken alive in a war. A captive gathers for the household that holds them, eats from its store only when short, and runs when no one of that settlement is near enough to see. They are let go after some years.">
+              <span class="rival">Held captive</span><span>by <Person game={game} p={d.captive.master} />{d.captive.from ? `, taken from ${d.captive.from}` : ''} · {d.captive.years < 1 ? 'less than a year' : `${Math.floor(d.captive.years)} ${Math.floor(d.captive.years) === 1 ? 'year' : 'years'}`}</span>
+            </div>
+          )}
+          {d.captives.length > 0 && <div class="kv top"><span>Holds captive</span><span>{d.captives.map((p, i) => <>{i > 0 ? ', ' : ''}<Person game={game} p={p} /></>)}</span></div>}
           <div class="kv"><span>Standing on</span><span>{d.ctx.field ? 'A sown field' : d.biome}</span></div>
           {(d.sickDays > 0 || d.immune) && <div class="kv"><span>Sickness</span><span class={d.sickDays > 0 ? 'rival' : 'muted'}>{d.sickDays > 0 ? `sick, ${d.sickDays} more days if they live` : 'recovered, immune for now'}</span></div>}
           <div class="kv"><span>Knows</span><span>{d.knows.length ? d.knows.join(' · ') : <span class="muted">nothing beyond foraging</span>}</span></div>
@@ -384,6 +395,18 @@ function WorldInfo({ game, open }: { game: Game; open: (p: Panel) => void }) {
           {s.praying > 0 && <div class="kv click" onClick={() => game.showPrayer()}><span class="gold">Prayers waiting</span><span class="gold">{s.praying} ▸</span></div>}
         </div>
       )}
+      {(s.rule.leaders > 0 || s.rule.captives > 0 || s.rule.walled > 0) && (
+        <div class="knowbox" title="A settlement's leader is the adult its own people think best of, and a leader's child follows them. A settlement that loses a war answers to the winner and carries food there every year, until it outgrows them. People beaten in a war may be taken alive.">
+          <div class="knowhead click" onClick={() => open('settlements')}>Rule ▸</div>
+          <div class="kv"><span>Settlements with a leader</span><span>{s.rule.leaders} <span class="muted">of {game.settlements.length}</span></span></div>
+          {s.rule.realms.map((r) => (
+            <div class="kv click" onClick={() => game.showSettlement(r.id)}><span class="gold">{r.ruler}, {r.title} of {r.name}</span><span class="nowrap">rules {r.subjects.length + 1}</span></div>
+          ))}
+          {s.rule.halls > 0 && <div class="kv"><span>Halls</span><span>{s.rule.halls}</span></div>}
+          {s.rule.walled > 0 && <div class="kv"><span>Walled settlements</span><span>{s.rule.walled}</span></div>}
+          {s.rule.captives > 0 && <div class="kv"><span>Held captive</span><span>{s.rule.captives}</span></div>}
+        </div>
+      )}
       {(s.wars.length > 0 || s.raids > 0 || s.killed > 0) && (
         <div class="knowbox" title="Thefts, killings and wars that have actually happened. A war is two settlements whose people attack each other on sight; it ends when tempers cool or one side is gone.">
           <div class="knowhead">Conflict</div>
@@ -515,11 +538,25 @@ export function App({ game }: { game: Game }) {
       {panel === 'settlements' && (
         <div class="panel settlements">
           {game.settlements.length === 0 && <div class="muted">No settlements yet. They appear when people build huts near each other.</div>}
-          {game.settlements.slice().sort((a, b) => b.pop - a.pop).map((v) => (
-            <div class="kv click" onClick={() => { game.renderer.focusTile(v.x, v.y, Math.max(game.renderer.cam.zoom, 4)); setPanel(''); }}>
-              <span class="gold">{v.name}</span><span>{v.pop} people · {v.huts} huts · since Year {Math.floor(v.founded / 480) + 1}</span>
-            </div>
-          ))}
+          {game.settlements.slice().sort((a, b) => b.pop - a.pop).map((v) => {
+            // Who leads it, who it rules or answers to, and what it has built: all read from the settlement as the simulation holds it.
+            const lord = v.lord >= 0 ? game.settlements.find((q) => q.id === v.lord) : undefined;
+            const under = game.settlements.filter((q) => q.lord === v.id).map((q) => q.name);
+            const hall = v.hall >= 0 ? game.renderer.structs.find((st) => st.id === v.hall) : undefined;
+            const facts = [
+              v.leaderName ? `led by ${v.leaderName}${v.line > 1 ? `, the ${nth(v.line)} of their family` : ''}` : '',
+              under.length ? `rules ${under.join(', ')}` : '',
+              lord ? `answers to ${lord.name}${v.due > 0.5 ? `, still owes ${Math.round(v.due)} food this year` : ''}` : '',
+              hall ? (hall.raising ? 'a hall being raised' : 'a hall') : '',
+              v.wall === 2 ? 'walled' : v.wall === 1 ? `palisade marked out, ${v.wallLeft} stakes to set` : '',
+            ].filter(Boolean);
+            return (
+              <div class="set-row click" onClick={() => { game.renderer.focusTile(v.x, v.y, Math.max(game.renderer.cam.zoom, 4)); setPanel(''); }}>
+                <div class="kv"><span class="gold">{v.name}</span><span>{v.pop} people · {v.huts} huts · since Year {Math.floor(v.founded / 480) + 1}</span></div>
+                {facts.length > 0 && <div class="muted small">{facts.join(' · ')}</div>}
+              </div>
+            );
+          })}
         </div>
       )}
 
