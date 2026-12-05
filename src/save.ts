@@ -1,32 +1,63 @@
 // Persistent timelines. A save is the complete SimState; loading one and playing on is a branch of that world.
+// Everything is kept in this browser's IndexedDB, on this device. Nothing is sent anywhere.
+// This file runs both on the page and inside the simulation worker, so it must not touch the DOM.
 import type { SimState } from './sim/core/state';
 
-export interface SaveMeta { id: string; name: string; seed: number; year: number; pop: number; savedAt: number }
-interface SaveRecord extends SaveMeta { state: SimState }
+export interface SaveMeta {
+  id: string;
+  name: string;
+  seed: number;
+  year: number;
+  pop: number;
+  savedAt: number;
+  /** True for the copy the game keeps by itself of a world being played, so the player can come back to it. */
+  auto?: boolean;
+  scenario?: string;
+  /** Where the player was looking. */
+  cam?: { x: number; y: number; zoom: number; yaw: number; pitch: number };
+}
+export interface SaveRecord extends SaveMeta { state: SimState }
 
+const metaOf = ({ id, name, seed, year, pop, savedAt, auto, scenario, cam }: SaveMeta): SaveMeta => ({ id, name, seed, year, pop, savedAt, auto, scenario, cam });
+
+/** Two stores: `saves` holds whole worlds, `meta` holds one small line per save so that listing them never loads a world. */
 function db(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open('eden', 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('saves', { keyPath: 'id' });
+    const req = indexedDB.open('eden', 2);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      const saves = d.objectStoreNames.contains('saves') ? req.transaction!.objectStore('saves') : d.createObjectStore('saves', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('meta')) {
+        const meta = d.createObjectStore('meta', { keyPath: 'id' });
+        // Saves written before the list was kept apart: copy their headers across.
+        saves.openCursor().onsuccess = (e) => {
+          const cur = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+          if (!cur) return;
+          meta.put(metaOf(cur.value as SaveRecord));
+          cur.continue();
+        };
+      }
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-function tx<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+function run<T>(stores: string[], mode: IDBTransactionMode, fn: (t: IDBTransaction) => IDBRequest<T> | null): Promise<T> {
   return db().then((d) => new Promise<T>((resolve, reject) => {
-    const req = fn(d.transaction('saves', mode).objectStore('saves'));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    const t = d.transaction(stores, mode);
+    const req = fn(t);
+    t.oncomplete = () => { resolve(req ? req.result : (undefined as T)); d.close(); };
+    t.onerror = t.onabort = () => { reject(t.error); d.close(); };
   }));
 }
 
-export const putSave = (rec: SaveRecord) => tx('readwrite', (s) => s.put(rec));
-export const getSave = (id: string) => tx<SaveRecord | undefined>('readonly', (s) => s.get(id));
-export const deleteSave = (id: string) => tx('readwrite', (s) => s.delete(id));
+export const putSave = (rec: SaveRecord) => run(['saves', 'meta'], 'readwrite', (t) => { t.objectStore('meta').put(metaOf(rec)); return t.objectStore('saves').put(rec); });
+export const getSave = (id: string) => run<SaveRecord | undefined>(['saves'], 'readonly', (t) => t.objectStore('saves').get(id));
+export const deleteSave = (id: string) => run(['saves', 'meta'], 'readwrite', (t) => { t.objectStore('meta').delete(id); return t.objectStore('saves').delete(id); });
 export async function listSaves(): Promise<SaveMeta[]> {
-  const all = await tx<SaveRecord[]>('readonly', (s) => s.getAll());
-  return all.map(({ id, name, seed, year, pop, savedAt }) => ({ id, name, seed, year, pop, savedAt })).sort((a, b) => b.savedAt - a.savedAt);
+  const all = await run<SaveMeta[]>(['meta'], 'readonly', (t) => t.objectStore('meta').getAll());
+  return all.sort((a, b) => b.savedAt - a.savedAt);
 }
 
 // ---- file export / import: JSON with typed arrays and Maps tagged ----

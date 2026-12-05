@@ -261,5 +261,30 @@ function invention() {
   console.log(`survived: ${alive}/${SEEDS}`);
 }
 
-const table: Record<string, () => void> = { invention,  viability, genes, deaths, capacity, settlements, selection, knowledge, conflict };
+/** Does a following grow from a few prophets, and does a commandment change what its holders do? */
+function faith() {
+  const size = opt('size', 256);
+  const call = opt('call', 30), creed = opt('creed', 1), n = opt('prophets', 3);
+  console.log(`faith: ${SEEDS} seeds x ${YEARS} years, ${size}x${size}; ${n} prophets called in year ${call}, commandment ${creed}`);
+  for (let k = 0; k < SEEDS; k++) {
+    const seed = SEED0 + k;
+    let sermons = 0, converted = 0, alms = 0, peak = 0, killed = 0;
+    const sim = run({ seed, width: size, height: size }, YEARS, (s, y) => {
+      const h = s.s.history[s.s.history.length - 1];
+      if (y === call || (y > call && flag('recall') && h.prophets < n)) {
+        // The god speaks to adults in the largest settlement, as a player would.
+        const tpy = ticksPerYear(s.s.cfg);
+        const adults = s.s.agents.filter((a) => a.alive && a.prophet < 0 && (s.s.tick - a.born) / tpy > 16 && (s.s.tick - a.born) / tpy < 30);
+        for (let i = 0; i < n - h.prophets && i < adults.length; i++) s.applyCommand({ type: 'prophet', id: adults[Math.floor((i * adults.length) / n)].id });
+        s.applyCommand({ type: 'decree', creed });
+      }
+      sermons += h.sermons; converted += h.converted; alms += h.alms; killed += h.killed; peak = Math.max(peak, h.believers);
+      if (flag('verbose') && (y % 5 === 0 || (y >= call && y < call + 6))) console.log(`   y${pad(y, 4)} pop ${pad(h.pop, 5)} believers ${pad(h.believers, 5)} mean faith ${h.meanFaith.toFixed(3)} prophets ${h.prophets} sermons ${pad(h.sermons, 5)} won ${pad(h.converted, 4)} hold ${h.creeds.slice(1).join('/')} alms ${h.alms.toFixed(0)} killed ${h.killed}`);
+    });
+    const h = sim.s.history[sim.s.history.length - 1];
+    console.log(`seed ${seed}: pop ${h.pop}, believers ${h.believers} at the end (most ${peak}), ${sermons} sermons, ${converted} brought to belief by them, holders ${h.creeds.slice(1).join('/')}, ${alms.toFixed(0)} food given, ${killed} killed`);
+  }
+}
+
+const table: Record<string, () => void> = { faith, invention,  viability, genes, deaths, capacity, settlements, selection, knowledge, conflict };
 (table[name] ?? viability)();

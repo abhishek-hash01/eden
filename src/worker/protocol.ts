@@ -1,5 +1,6 @@
 import type { SimConfig } from '../sim/core/config';
-import type { SimEvent, SimState, Settlement } from '../sim/core/state';
+import type { SimEvent, Settlement, YearStats } from '../sim/core/state';
+import type { SaveMeta } from '../save';
 import type { Command, InspectData } from '../sim/sim';
 
 export type ToWorker =
@@ -7,8 +8,15 @@ export type ToWorker =
   | { t: 'speed'; tps: number } // 0 = paused, Infinity = max
   | { t: 'cmd'; cmd: Command }
   | { t: 'inspect'; id: number }
-  | { t: 'save'; id: string; name: string }
-  | { t: 'load'; state: SimState };
+  /** Write the whole world to this browser's storage. The worker does it, so the page never has to copy the world. */
+  | { t: 'save'; id: string; name: string; auto: boolean; scenario: string; cam?: SaveMeta['cam'] }
+  | { t: 'load'; id: string }
+  | { t: 'export' }
+  | { t: 'import'; text: string; name: string }
+  /** Run this many years flat out, sending only progress and a frame now and then. */
+  | { t: 'skip'; years: number }
+  | { t: 'stopskip' }
+  | { t: 'history' };
 
 export interface WorldMsg {
   t: 'world';
@@ -55,12 +63,14 @@ export interface FrameStats {
   killed: number; // people killed by people so far this year
   /** What people make: counted from the recipes living people hold, about once a second. */
   craft: { known: number; ever: number; tried: number; found: number; top: { name: string; how: string; knowers: number; use: string }[] };
+  /** The god's own following: the name people use, the commandment in force, the prophets, and what preaching did this year. */
+  faith: { name: string; decree: number; max: number; prophets: { id: number; name: string; x: number; y: number; since: number }[]; creeds: number[]; sermons: number; converted: number; alms: number };
   /** Wars under way: settlement ids and names, and those killed in each so far. */
   wars: { a: number; b: number; an: string; bn: string; dead: number; year: number }[];
 }
 
 /** Per-agent stride in FrameMsg.agents. */
-export const AGENT_STRIDE = 10; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement, flags (1 sick, 2 praying, 4 fighting)
+export const AGENT_STRIDE = 10; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement, flags (1 sick, 2 praying, 4 fighting, 8 prophet)
 
 export interface FrameMsg {
   t: 'frame';
@@ -80,6 +90,28 @@ export interface FrameMsg {
   fresh: boolean;
 }
 
-export interface SavedMsg { t: 'saved'; id: string; name: string; seed: number; year: number; pop: number; state: SimState }
+export interface SavedMsg { t: 'saved'; ok: boolean; auto: boolean; meta: SaveMeta }
+/** A world was read back from storage or from a file (ok), or could not be. */
+export interface LoadedMsg { t: 'loaded'; ok: boolean; file: boolean; name: string; meta?: SaveMeta }
+export interface ExportMsg { t: 'export'; blob: Blob; seed: number; year: number }
 
-export type FromWorker = WorldMsg | LayersMsg | FrameMsg | SavedMsg;
+/** What happened while time was let pass. Every number is counted from the simulation's own yearly records and events. */
+export interface SkipSummary {
+  fromYear: number; toYear: number;
+  seconds: number;
+  stopped: boolean; extinct: boolean;
+  popFrom: number; popTo: number; popMin: number; popMinYear: number; popMax: number; popMaxYear: number;
+  births: number; deaths: number; starved: number; killed: number; sickDead: number;
+  settlementsFrom: number; settlementsTo: number; founded: number; abandoned: number; merged: number;
+  wars: number; warDead: number;
+  recipesFrom: number; recipesTo: number; invented: number; records: number; lostCrafts: number;
+  farmersFrom: number; farmersTo: number;
+  believersFrom: number; believersTo: number; prophetsDied: number;
+  famines: number; plagues: number;
+  /** Population at the end of each year that passed, for the small chart. */
+  pop: number[];
+}
+export interface SkipMsg { t: 'skip'; done: boolean; fromYear: number; year: number; toYear: number; pop: number; yearsPerSec: number; summary?: SkipSummary }
+export interface HistoryMsg { t: 'history'; rows: YearStats[] }
+
+export type FromWorker = WorldMsg | LayersMsg | FrameMsg | SavedMsg | LoadedMsg | ExportMsg | SkipMsg | HistoryMsg;

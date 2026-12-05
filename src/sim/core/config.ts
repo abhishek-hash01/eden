@@ -112,6 +112,20 @@ export interface SimConfig {
   prayThreshold: number; // faith needed before someone in trouble will pray
   prayTicks: number;
   prayerWindowDays: number; // how long a prayer waits for an answer
+  prophetMax: number; // living people the god can have spoken to at one time
+  prophetFaith: number; // a prophet's faith never falls below this
+  preachUrge: number; // how strongly a prophet wants to preach, against gathering and company
+  preachGain: number; // share of the gap in faith a sermon closes, at full strength
+  preachReach: number; // tiles around the listener within which others hear it too
+  preachTicks: number;
+  preachRestDays: number; // between a prophet's sermons (three times as long for a follower told to carry the word)
+  creedFloor: number; // faith needed to take up a commandment
+  creedTalk: number; // chance per conversation that a commandment passes, times the teller's faith
+  creedRift: number; // affinity lost when two people who hold different commandments talk
+  creedGive: number; // food a full follower of "Feed the hungry" hands to a hungry person
+  creedPeace: number; // how far "Shed no blood" lowers the will to fight or steal, at full faith
+  creedMultiply: number; // how far "Fill the earth" raises the wish for children, at full faith
+  creedTell: number; // a follower told to carry the word preaches with this share of a prophet's urge and effect
   faithAnswered: number;
   faithUnanswered: number;
 
@@ -263,6 +277,20 @@ export const DEFAULT_CONFIG: SimConfig = {
   prayThreshold: 0.25,
   prayTicks: 6,
   prayerWindowDays: 3,
+  prophetMax: 3,
+  prophetFaith: 0.9,
+  preachUrge: 0.7,
+  preachGain: 0.3,
+  preachReach: 2,
+  preachTicks: 4,
+  preachRestDays: 1,
+  creedFloor: 0.25,
+  creedTalk: 0.5,
+  creedRift: 0.04,
+  creedGive: 1.5,
+  creedPeace: 0.9,
+  creedMultiply: 0.6,
+  creedTell: 0.5,
   faithAnswered: 0.3,
   faithUnanswered: 0.12,
 

@@ -11,6 +11,7 @@ import { seasonOf } from '../systems/vegetation';
 import { findPrey } from '../systems/animals';
 import type { Animal, Structure } from '../core/state';
 import { fleeTarget, findFoe, findRaidTarget, foeWeight } from '../systems/conflict';
+import { Creed, findListener, follows, isProphet } from '../systems/belief';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -223,7 +224,7 @@ export function decide(sim: Simulation, a: Agent) {
     if (mate && canConceive(cfg, a, mate, tick) && cheb(a.x, a.y, mate.x, mate.y) <= sight + 4) {
       // Couples want children when the household has food put by, not in lean times.
       const stores = a.invFood + mate.invFood + (home ? home.food : 0);
-      sc[Act.Mate] = 0.42 * (0.5 + g[G.Fertility]) * comfort * clamp01(stores / 6);
+      sc[Act.Mate] = 0.42 * (0.5 + g[G.Fertility]) * comfort * clamp01(stores / 6) * (1 + cfg.creedMultiply * follows(a, Creed.Multiply));
     }
   }
 
@@ -255,6 +256,22 @@ export function decide(sim: Simulation, a: Agent) {
         fleeTo = fleeTarget(sim, a, threat);
         if (fleeTo >= 0) sc[Act.Flee] = (0.25 + caut) * (1.5 - a.health);
       }
+    }
+  }
+
+  // --- a commandment against bloodshed holds a follower back, as far as they believe ---
+  const peace = follows(a, Creed.Peace);
+  if (peace > 0) { const k = 1 - cfg.creedPeace * peace; sc[Act.Raid] *= k; sc[Act.Fight] *= k; }
+
+  // --- preaching: the prophets, and followers told to carry the word ---
+  let listener: Agent | undefined;
+  if (adult && !night && comfort > 0.3 && a.faith >= 0.5 && tick >= a.preachAt) {
+    const urge = isProphet(a) ? 1 : cfg.creedTell * follows(a, Creed.Tell);
+    if (urge > 0) {
+      // Someone already being spoken to is not dropped for a slightly better listener.
+      const cur = a.act === Act.Preach ? sim.byId.get(a.targetId) : undefined;
+      listener = cur && cur.alive && Math.abs(cur.x - a.x) <= sight + 2 && Math.abs(cur.y - a.y) <= sight + 2 ? cur : findListener(sim, a, sight);
+      if (listener) sc[Act.Preach] = cfg.preachUrge * urge * (0.5 + 0.5 * comfort);
     }
   }
 
@@ -293,6 +310,7 @@ export function decide(sim: Simulation, a: Agent) {
   if (best === a.act) {
     if (best === Act.Sleep || best === Act.Build || best === Act.Migrate || best === Act.Deposit || best === Act.Drink || best === Act.Wander || best === Act.Sow || best === Act.Pray || best === Act.Tinker) return;
     if (best === Act.Craft && a.targetId === makeId) return;
+    if (best === Act.Preach && listener && a.targetId === listener.id) return;
     if (best === Act.Forage && world.food[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.GatherWood && world.wood[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.Hunt && sim.animalById.has(a.targetId)) return;
@@ -354,6 +372,9 @@ export function decide(sim: Simulation, a: Agent) {
       break;
     case Act.Tinker:
       a.act = Act.Tinker; a.path = []; a.targetId = -1; a.work = 0;
+      break;
+    case Act.Preach:
+      setAction(sim, a, Act.Preach, listener!.y * W + listener!.x, listener!.id, 600);
       break;
     case Act.Craft:
       a.act = Act.Craft; a.path = []; a.targetId = makeId; a.work = 0;

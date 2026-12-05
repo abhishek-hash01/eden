@@ -6,6 +6,7 @@ import { ACT_NAMES } from '../sim/core/state';
 import { GENE_NAMES } from '../sim/agents/genome';
 import type { InspectData, PersonRef } from '../sim/sim';
 import { KNOBS, SCENARIOS } from '../scenarios';
+import { Faith, Guide, History, LetTimePass, Panel, SkipProgress, SkipSummaryPanel, Start } from './Screens';
 
 function useGame(game: Game) {
   const [, bump] = useReducer((n: number) => n + 1, 0);
@@ -64,6 +65,10 @@ function memoryText(m: InspectData['memories'][number]): string {
     case 'robbed': return m.who ? `Saw ${m.who} steal from their home` : 'Found their store robbed';
     case 'killed': return `Killed ${m.who || 'someone'}`;
     case 'wronged': return `${m.who || 'Someone'} killed one of their family`;
+    case 'called': return 'Heard a voice that belonged to no one, and believed';
+    case 'decree': return m.s ? `Was given a commandment: ${m.s}` : 'Was told the commandment is withdrawn';
+    case 'converted': return `Came to believe, hearing ${m.who || 'someone'} preach`;
+    case 'fed': return `Was given food by ${m.who || 'a stranger'} when hungry`;
   }
   return m.k;
 }
@@ -85,7 +90,7 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
     <div class="panel inspector">
       <div class="insp-head">
         <div>
-          <div class="insp-name">{d.name}{d.alive ? '' : ' †'}</div>
+          <div class="insp-name">{d.name}{d.alive ? '' : ' †'}{d.prophet && <span class="badge" title="You have spoken to this person. They are sure of you for life and preach to others.">prophet</span>}</div>
           {d.alive
             ? <div class="muted">{stage} · {d.sex === 0 ? 'female' : 'male'} · {Math.floor(d.age)} years · generation {d.gen}</div>
             : <div class="muted">{d.sex === 0 ? 'Woman' : 'Man'} of generation {d.gen} · born {yearText(d.bornYear)} · died of {d.cause}, aged {Math.floor(d.age)}</div>}
@@ -97,6 +102,7 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
         <div class="row-buttons">
           <button class={game.following ? 'on' : ''} onClick={() => game.toggleFollow()}>{game.following ? 'Following' : 'Follow'} (F)</button>
           {d.age >= 2 && <button class="descend" onClick={() => game.possess()}>Descend into {d.name}</button>}
+          {d.callable && !d.prophet && <button class="descend" title="They become your prophet: sure of you for life, and driven to tell others." onClick={() => game.speakTo(d.id)}>Speak to them</button>}
         </div>
       )}
       {d.alive && (
@@ -145,6 +151,7 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
             </div>
           ))}
           <Bar label="Belief" v={d.faith} color="#ffe08a" wide />
+          {d.creed && <div class="kv" title="A commandment is held only by those someone passed it to, and followed only as far as they believe."><span>Lives by</span><span class="gold">{d.creed}</span></div>}
           {d.praying && <div class="muted small">Has prayed and is waiting for an answer.</div>}
           <div class="kv"><span>Foraging skill</span><span>{Math.round(d.skillForage * 100)}%</span></div>
           <div class="kv"><span>Building skill</span><span>{Math.round(d.skillBuild * 100)}%</span></div>
@@ -236,6 +243,7 @@ function MortalBar({ game, d }: { game: Game; d: InspectData }) {
         {c.farmer && <Btn k="C" on={c.canSow} act={() => game.mortal('sow')}>{c.field ? 'Already a field' : 'Sow a field (1 food)'}</Btn>}
         {c.inventing && <Btn k="M" on act={() => game.mortal('tinker')}>Try to make something</Btn>}
         {c.make !== '' && <Btn k="N" on act={() => game.mortal('make')}>Make {aThing(c.make)}</Btn>}
+        {c.preach !== '' && <Btn k="P" on act={() => game.mortal('preach')}>Preach to {c.preach}</Btn>}
         <button class="mbtn leave" onClick={() => game.release()}><span class="key">Esc</span>Return to the heavens</button>
       </div>
     </div>
@@ -278,21 +286,23 @@ function Timelines({ game, onClose }: { game: Game; onClose: () => void }) {
   const [name, setName] = useState('');
   const file = useRef<HTMLInputElement>(null);
   const def = s ? `Seed ${s.seed} · Year ${s.year + 1}` : 'World';
+  const moments = game.saves.filter((sv) => !sv.auto);
   return (
     <div class="modal-back" onClick={onClose}>
       <div class="panel modal" onClick={(e) => e.stopPropagation()}>
         <div class="panel-head"><span class="panel-title">Timelines</span><button class="x" onClick={onClose}>×</button></div>
         <div class="muted small">A save holds the entire world at one instant. Return to it as often as you like: each return is a new branch that starts identical and diverges only through what you do differently.</div>
+        <div class="muted small">The world you are playing is also saved by itself, so you can always come back to it; that copy is not listed here.</div>
         <div class="save-row">
-          <input class="grow" placeholder={def} value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
-          <button onClick={() => { game.save(name.trim() || def); setName(''); }}>Save this moment</button>
-          <button onClick={() => game.exportFile()}>Export file</button>
+          {game.started && <input class="grow" placeholder={def} value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />}
+          {game.started && <button onClick={() => { game.save(name.trim() || def); setName(''); }}>Save this moment</button>}
+          {game.started && <button onClick={() => game.exportFile()}>Export file</button>}
           <button onClick={() => file.current?.click()}>Import file</button>
           <input ref={file} type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) { game.importFile(f); onClose(); } }} />
         </div>
         <div class="save-list">
-          {game.saves.length === 0 && <div class="muted">No saved moments yet.</div>}
-          {game.saves.map((sv) => (
+          {moments.length === 0 && <div class="muted">No saved moments yet.</div>}
+          {moments.map((sv) => (
             <div class="save-item">
               <div class="grow"><b>{sv.name}</b><div class="muted">seed {sv.seed} · Year {sv.year} · {sv.pop} people · saved {new Date(sv.savedAt).toLocaleString()}</div></div>
               <button onClick={() => { game.load(sv.id); onClose(); }}>Branch from here</button>
@@ -360,15 +370,17 @@ function Dpad({ game }: { game: Game }) {
 }
 
 /** Counts of what is really in the world right now. Shown beside the powers on wide screens, as a sheet on small ones. */
-function WorldInfo({ game }: { game: Game }) {
+function WorldInfo({ game, open }: { game: Game; open: (p: Panel) => void }) {
   const s = game.stats;
   if (!s) return null;
   return (
     <>
-      {(s.believers > 0 || s.praying > 0) && (
-        <div class="knowbox" title="Belief begins only when people see a miracle. It spreads when they talk and fades when prayers go unanswered.">
-          <div class="knowhead">Belief</div>
+      {(s.believers > 0 || s.praying > 0 || s.faith.prophets.length > 0) && (
+        <div class="knowbox" title="Belief begins when people see a miracle or hear a prophet. It spreads when they talk and fades when prayers go unanswered.">
+          <div class="knowhead click" onClick={() => open('faith')}>{s.faith.name ? `The following of ${s.faith.name}` : 'Belief'} ▸</div>
           <div class="kv"><span>Believers</span><span>{s.believers} <span class="muted">of {s.pop}</span></span></div>
+          {s.faith.prophets.length > 0 && <div class="kv"><span>Prophets</span><span>{s.faith.prophets.length}{s.faith.converted > 0 ? <span class="gold"> · {s.faith.converted} won this year</span> : null}</span></div>}
+          {s.faith.decree > 0 && <div class="kv"><span>Hold the commandment</span><span>{s.faith.creeds[s.faith.decree]}</span></div>}
           {s.praying > 0 && <div class="kv click" onClick={() => game.showPrayer()}><span class="gold">Prayers waiting</span><span class="gold">{s.praying} ▸</span></div>}
         </div>
       )}
@@ -418,7 +430,7 @@ function WorldInfo({ game }: { game: Game }) {
 
 export function App({ game }: { game: Game }) {
   useGame(game);
-  const [panel, setPanel] = useState<'' | 'chronicle' | 'timelines' | 'new' | 'settlements' | 'world'>('');
+  const [panel, setPanel] = useState<Panel>('');
   const [menu, setMenu] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   // Everything below the top bar is placed from its real height, which changes when it wraps on a narrow screen.
@@ -431,11 +443,27 @@ export function App({ game }: { game: Game }) {
     ro.observe(el);
     window.addEventListener('resize', set);
     return () => { ro.disconnect(); window.removeEventListener('resize', set); };
-  }, []);
+  }, [game.started]);
+  // The first time a world opens, say how it is played.
+  useEffect(() => { if (game.started && !game.settings.guideSeen) setPanel('guide'); }, [game.started]);
   const s = game.stats;
   const tool = TOOLS.find((t) => t.id === game.tool)!;
   const mortal = game.mortalId >= 0;
-  const toggle = (p: typeof panel) => setPanel(panel === p ? '' : p);
+  const toggle = (p: Panel) => setPanel(panel === p ? '' : p);
+  const closeGuide = () => { game.guideSeen(); setPanel(''); };
+  if (!game.started) {
+    const p = panel === 'new' || panel === 'timelines' || panel === 'guide' ? panel : '';
+    return (
+      <div class="hud">
+        <Start game={game} open={setPanel} />
+        {p === 'timelines' && <Timelines game={game} onClose={() => setPanel('')} />}
+        {p === 'new' && <NewWorld game={game} onClose={() => setPanel('')} />}
+        {p === 'guide' && <Guide game={game} onClose={() => setPanel('')} />}
+        {game.notice && <div class="notice">{game.notice}</div>}
+      </div>
+    );
+  }
+  const saved = game.lastSaved ? `saved ${new Date(game.lastSaved).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'saved by itself as you play';
   const turn = (dir: number) => ({
     onPointerDown: (e: PointerEvent) => { e.preventDefault(); game.holdTurn(dir); }, onPointerUp: () => game.holdTurn(0), onPointerLeave: () => game.holdTurn(0), onPointerCancel: () => game.holdTurn(0),
   });
@@ -463,12 +491,24 @@ export function App({ game }: { game: Game }) {
           </div>
         )}
         {s && <div class="tps">{Math.round(s.tps)} ticks/s</div>}
+        <div class="quick">
+          <button class={panel === 'chronicle' ? 'on' : ''} onClick={() => toggle('chronicle')}>Chronicle</button>
+          <button class="wide-only" onClick={() => toggle('history')}>Charts</button>
+          <button class="wide-only" onClick={() => toggle('faith')}>Following</button>
+          <button class="descend" disabled={mortal} title="Run decades or centuries without drawing them, then see what happened" onClick={() => toggle('time')}>Let time pass</button>
+        </div>
         <button class={menu ? 'menu-btn on' : 'menu-btn'} aria-label="Menu" onClick={() => setMenu(!menu)}>☰</button>
         <div class={menu ? 'seed open' : 'seed'} onClick={() => setMenu(false)}>
-          <button class={panel === 'chronicle' ? 'on' : ''} onClick={() => toggle('chronicle')}>Chronicle</button>
+          <button class={panel === 'chronicle' ? 'only-compact on' : 'only-compact'} onClick={() => toggle('chronicle')}>Chronicle</button>
           <button class={panel === 'world' ? 'only-compact on' : 'only-compact'} onClick={() => toggle('world')}>The world now</button>
+          <button class="only-compact mid" onClick={() => toggle('history')}>Charts</button>
+          <button class="only-compact mid" onClick={() => toggle('faith')}>Your following</button>
+          <button class="only-compact" disabled={mortal} onClick={() => toggle('time')}>Let time pass</button>
           <button onClick={() => { game.refreshSaves(); toggle('timelines'); }}>Timelines</button>
+          <button onClick={() => toggle('guide')}>How to play</button>
           <button onClick={() => toggle('new')}>New world</button>
+          <button onClick={() => { setPanel(''); game.leave(); }}>Leave this world</button>
+          <div class="muted menu-note">Seed {game.seed} · {saved}</div>
         </div>
       </div>
 
@@ -498,7 +538,7 @@ export function App({ game }: { game: Game }) {
         {panel === 'world' && (
           <div class="panel worldinfo">
             <div class="panel-head"><span class="panel-title">The world now</span><button class="x" onClick={() => setPanel('')}>×</button></div>
-            <WorldInfo game={game} />
+            <WorldInfo game={game} open={setPanel} />
             {s && <div class="kv"><span>Huts</span><span>{s.huts}</span></div>}
             <div class="kv"><span>Seed</span><span>{game.seed}</span></div>
           </div>
@@ -513,15 +553,21 @@ export function App({ game }: { game: Game }) {
                 <span class="glyph">{t.glyph}</span><span class="tool-name">{t.name}</span>{i < 10 && <span class="key">{(i + 1) % 10}</span>}
               </button>
             ))}
-            <WorldInfo game={game} />
+            <WorldInfo game={game} open={setPanel} />
           </div>
         )}
       </div>
 
       {panel === 'timelines' && <Timelines game={game} onClose={() => setPanel('')} />}
       {panel === 'new' && <NewWorld game={game} onClose={() => setPanel('')} />}
+      {panel === 'guide' && <Guide game={game} onClose={closeGuide} />}
+      {panel === 'time' && <LetTimePass game={game} onClose={() => setPanel('')} />}
+      {panel === 'faith' && <Faith game={game} onClose={() => setPanel('')} />}
+      {panel === 'history' && <History game={game} onClose={() => setPanel('')} />}
+      <SkipProgress game={game} />
+      {game.skipSummary && <SkipSummaryPanel game={game} s={game.skipSummary} open={setPanel} />}
       {game.notice && <div class="notice">{game.notice}</div>}
-      {!mortal && <div class="keys muted">seed {game.seed} · Wheel zoom · drag or WASD move{game.view3d ? ' · right-drag or Q/E turn' : ''}{game.has3d ? ' · V 3D/map' : ''} · Space pause · − / = speed · 1–9, 0 powers · Esc cancel</div>}
+      {!mortal && <div class="keys muted">seed {game.seed} · {saved} · Wheel zoom · drag or WASD move{game.view3d ? ' · right-drag or Q/E turn' : ''}{game.has3d ? ' · V 3D/map' : ''} · Space pause · − / = speed · 1–9, 0 powers · Esc cancel</div>}
     </div>
   );
 }

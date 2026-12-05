@@ -4,7 +4,9 @@ import { Simulation } from '../sim/sim';
 import { ticksPerYear } from '../sim/core/config';
 import { seasonOf } from '../sim/systems/vegetation';
 import { U_NAMES } from '../sim/systems/craft';
-import { AGENT_STRIDE, FrameMsg, LayersMsg, SavedMsg, StructView, ToWorker, WorldMsg } from './protocol';
+import type { SimEvent } from '../sim/core/state';
+import { SaveMeta, decodeState, encodeState, getSave, putSave } from '../save';
+import { AGENT_STRIDE, ExportMsg, FrameMsg, HistoryMsg, LayersMsg, LoadedMsg, SavedMsg, SkipMsg, SkipSummary, StructView, ToWorker, WorldMsg } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -27,6 +29,89 @@ let inspectDirty = false;
 let lastCraft = 0;
 let craftTop: FrameMsg['stats']['craft']['top'] = [];
 let craftKnown = 0;
+
+/** Time being let pass: where it began, where it ends, and a tally of what the simulation recorded on the way. */
+interface Skip {
+  fromTick: number; toTick: number; started: number; lastPost: number; lastFrame: number; stop: boolean;
+  base: { births: number; deaths: number; starved: number; killed: number };
+  popFrom: number; settlementsFrom: number; recipesFrom: number; farmersFrom: number; believersFrom: number;
+  n: Record<string, number>;
+}
+let skip: Skip | null = null;
+
+const livingRecipes = () => sim!.s.recipes.reduce((m, r) => m + (r.knowers > 0 ? 1 : 0), 0);
+const livingBelievers = () => sim!.s.agents.reduce((m, a) => m + (a.faith >= 0.5 ? 1 : 0), 0);
+const livingSettlements = () => sim!.s.settlements.reduce((m, v) => m + (v.ended < 0 ? 1 : 0), 0);
+
+function startSkip(years: number) {
+  if (!sim || skip || years <= 0) return;
+  const s = sim.s, tpy = ticksPerYear(s.cfg);
+  const n: Record<string, number> = { founded: 0, abandoned: 0, merged: 0, war: 0, warDead: 0, invention: 0, records: 0, lostcraft: 0, sickDead: 0, plagueend: 0, famine: 0, prophetdead: 0 };
+  const now = performance.now();
+  skip = {
+    fromTick: s.tick, toTick: (Math.floor(s.tick / tpy) + Math.round(years)) * tpy, started: now, lastPost: 0, lastFrame: now, stop: false,
+    base: { births: s.c.births, deaths: s.c.deaths, starved: s.c.starved, killed: s.c.killed },
+    popFrom: s.agents.length, settlementsFrom: livingSettlements(), recipesFrom: livingRecipes(), farmersFrom: s.c.knowers[0] ?? 0, believersFrom: livingBelievers(), n,
+  };
+  sim.tap = (e: SimEvent) => {
+    switch (e.type) {
+      case 'founded': case 'abandoned': case 'merged': case 'war': case 'lostcraft': case 'plagueend': case 'famine': case 'prophetdead': n[e.type]++; break;
+      case 'invention': n.invention++; if (e.n) n.records++; break;
+      case 'peace': case 'warover': n.warDead += e.n ?? 0; break;
+      case 'death': if (e.s === 'sickness') n.sickDead++; break;
+    }
+  };
+}
+
+function skipProgress(done: boolean): SkipMsg {
+  const s = sim!.s, k = skip!, tpy = ticksPerYear(s.cfg);
+  const secs = Math.max(0.001, (performance.now() - k.started) / 1000);
+  return { t: 'skip', done, fromYear: Math.floor(k.fromTick / tpy) + 1, year: Math.floor(s.tick / tpy) + 1, toYear: Math.floor(k.toTick / tpy) + 1, pop: s.agents.length, yearsPerSec: (s.tick - k.fromTick) / tpy / secs };
+}
+
+function finishSkip() {
+  if (!sim || !skip) return;
+  const s = sim.s, k = skip, c = s.c, tpy = ticksPerYear(s.cfg);
+  sim.tap = null;
+  const y0 = Math.floor(k.fromTick / tpy), y1 = Math.floor(s.tick / tpy);
+  const rows = s.history.filter((r) => r.year > y0 && r.year <= y1);
+  const mid = s.tick % tpy !== 0; // stopped part-way through a year: that year's counters are not in a yearly record yet
+  const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((m, r) => m + f(r), 0);
+  let popMin = k.popFrom, popMinYear = y0 + 1, popMax = k.popFrom, popMaxYear = y0 + 1;
+  for (const r of rows) {
+    // A yearly record is taken as the year ends, which is the first moment of the next one.
+    if (r.pop < popMin) { popMin = r.pop; popMinYear = r.year + 1; }
+    if (r.pop > popMax) { popMax = r.pop; popMaxYear = r.year + 1; }
+  }
+  const summary: SkipSummary = {
+    fromYear: y0 + 1, toYear: y1 + 1, seconds: (performance.now() - k.started) / 1000,
+    stopped: k.stop && s.tick < k.toTick && s.agents.length > 0, extinct: s.agents.length === 0,
+    popFrom: k.popFrom, popTo: s.agents.length, popMin, popMinYear, popMax, popMaxYear,
+    births: sum((r) => r.births) + (mid ? c.births : 0) - k.base.births, deaths: sum((r) => r.deaths) + (mid ? c.deaths : 0) - k.base.deaths,
+    starved: sum((r) => r.starved) + (mid ? c.starved : 0) - k.base.starved, killed: sum((r) => r.killed) + (mid ? c.killed : 0) - k.base.killed, sickDead: k.n.sickDead,
+    settlementsFrom: k.settlementsFrom, settlementsTo: livingSettlements(), founded: k.n.founded, abandoned: k.n.abandoned, merged: k.n.merged,
+    wars: k.n.war, warDead: k.n.warDead,
+    recipesFrom: k.recipesFrom, recipesTo: livingRecipes(), invented: k.n.invention, records: k.n.records, lostCrafts: k.n.lostcraft,
+    farmersFrom: k.farmersFrom, farmersTo: c.knowers[0] ?? 0,
+    believersFrom: k.believersFrom, believersTo: livingBelievers(), prophetsDied: k.n.prophetdead,
+    famines: k.n.famine, plagues: k.n.plagueend,
+    pop: [k.popFrom, ...rows.map((r) => r.pop)],
+  };
+  const msg = skipProgress(true);
+  msg.summary = summary;
+  skip = null;
+  tps = 0; acc = 0;
+  // The page rebuilds its chronicle from the world's own event log, as after a load.
+  evCursor = 0; sentStruct = -1; lastLayers = 0; fresh = true; forceFrame = true;
+  ctx.postMessage(msg);
+}
+
+function adopt(next: Simulation) {
+  sim = next;
+  skip = null;
+  evCursor = 0; sentWorld = -1; sentStruct = -1; lastLayers = 0; acc = 0;
+  forceFrame = true; fresh = true;
+}
 
 function postWorld() {
   if (!sim) return;
@@ -62,7 +147,7 @@ function postLayers() {
   ctx.postMessage(msg, [wood.buffer, food.buffer, farm.buffer]);
 }
 
-function postFrame() {
+function postFrame(quiet = false) {
   if (!sim) return;
   const s = sim.s;
   if (s.world.version !== sentWorld) postWorld();
@@ -75,8 +160,13 @@ function postFrame() {
   const cfg = s.cfg;
   const day = Math.floor(s.tick / cfg.ticksPerDay);
   let believers = 0, praying = 0, prayAt = -1;
+  const tpy = ticksPerYear(cfg);
+  const prophets: FrameMsg['stats']['faith']['prophets'] = [];
+  const creeds = [0, 0, 0, 0, 0];
   for (const a of s.agents) {
     if (a.faith >= 0.5) believers++;
+    if (a.prophet >= 0) prophets.push({ id: a.id, name: a.name, x: a.x, y: a.y, since: Math.floor(a.prophet / tpy) + 1 });
+    if (a.creed > 0) creeds[a.creed]++;
     if (a.prayed >= 0) { praying++; if (prayAt < 0) prayAt = a.y * s.world.w + a.x; }
   }
   const wars: FrameMsg['stats']['wars'] = [];
@@ -98,15 +188,21 @@ function postFrame() {
       tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths, seed: cfg.seed,
       know: s.c.knowers.slice(), fields: s.c.fields, animals: s.animals.length, hunted: s.c.hunted, sick: s.c.sick, believers, praying, prayAt,
       raids: s.c.raids, killed: s.c.killed, wars,
+      faith: { name: s.god.name, decree: s.god.decree, max: cfg.prophetMax, prophets, creeds, sermons: s.c.sermons, converted: s.c.converted, alms: s.c.alms },
       craft: { known: craftKnown, ever: s.recipes.length, tried: s.c.attempts, found: s.c.inventions, top: craftTop },
     },
     possessed: s.possessed,
     fresh,
-    events: evCursor < s.events.length ? s.events.slice(evCursor, evCursor + 400) : [],
+    events: [],
   };
-  if (evCursor > s.events.length) evCursor = s.events.length; // the log was trimmed
-  else evCursor = Math.min(s.events.length, evCursor + 400);
-  fresh = false;
+  if (!quiet) {
+    // A long backlog (a world just loaded, or centuries just passed) goes across in bigger pieces.
+    const step = s.events.length - evCursor > 400 ? 4000 : 400;
+    if (evCursor < s.events.length) msg.events = s.events.slice(evCursor, evCursor + step);
+    if (evCursor > s.events.length) evCursor = s.events.length; // the log was trimmed
+    else evCursor = Math.min(s.events.length, evCursor + step);
+    fresh = false;
+  }
   if (s.c.structVersion !== sentStruct) {
     sentStruct = s.c.structVersion;
     msg.structs = s.structures.map((st): StructView => ({ id: st.id, x: st.x, y: st.y, settlement: st.settlement, food: st.food }));
@@ -121,6 +217,19 @@ function loop() {
   const dt = Math.min(200, now - last);
   last = now;
   let ran = 0;
+  if (sim && skip) {
+    // Letting time pass: nothing but the simulation, in slices short enough to hear "stop".
+    const s = sim.s, tpy = ticksPerYear(s.cfg);
+    while (performance.now() - now < 40 && s.tick < skip.toTick && !(s.agents.length === 0 && s.tick % tpy === 0)) sim.step();
+    const over = skip.stop || s.tick >= skip.toTick || (s.agents.length === 0 && s.tick % tpy === 0);
+    if (over) finishSkip();
+    else {
+      if (now - skip.lastPost > 250) { skip.lastPost = now; ctx.postMessage(skipProgress(false)); }
+      if (now - skip.lastFrame > 600) { skip.lastFrame = now; postFrame(true); }
+      setTimeout(loop, 0);
+      return;
+    }
+  }
   if (sim && tps > 0) {
     if (tps === Infinity) {
       while (performance.now() - now < 26) { sim.step(); ran++; }
@@ -146,21 +255,54 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   switch (m.t) {
     case 'init':
-      sim = Simulation.create(m.cfg);
-      evCursor = 0; sentWorld = -1; sentStruct = -1; lastLayers = 0; acc = 0;
-      forceFrame = true; fresh = true;
+      adopt(Simulation.create(m.cfg));
       break;
-    case 'load':
-      sim = new Simulation(m.state);
-      evCursor = 0; sentWorld = -1; sentStruct = -1; lastLayers = 0; acc = 0;
-      forceFrame = true; fresh = true;
+    case 'load': {
+      const fail: LoadedMsg = { t: 'loaded', ok: false, file: false, name: '' };
+      getSave(m.id).then((rec) => {
+        if (!rec) { ctx.postMessage(fail); return; }
+        adopt(new Simulation(rec.state));
+        const { state: _state, ...meta } = rec;
+        const msg: LoadedMsg = { t: 'loaded', ok: true, file: false, name: rec.name, meta };
+        ctx.postMessage(msg);
+      }).catch(() => ctx.postMessage(fail));
       break;
+    }
+    case 'import': {
+      const msg: LoadedMsg = { t: 'loaded', ok: false, file: true, name: m.name };
+      try {
+        const state = decodeState(m.text);
+        if (!state || !state.cfg || !state.world || !Array.isArray(state.agents)) throw new Error('not a world');
+        adopt(new Simulation(state));
+        msg.ok = true;
+      } catch { /* not an EDEN world */ }
+      ctx.postMessage(msg);
+      break;
+    }
     case 'save':
       if (sim) {
         const s = sim.s;
-        const msg: SavedMsg = { t: 'saved', id: m.id, name: m.name, seed: s.cfg.seed, year: Math.floor(s.tick / ticksPerYear(s.cfg)) + 1, pop: s.agents.length, state: s };
-        ctx.postMessage(msg); // structured clone copies the whole state
+        const meta: SaveMeta = { id: m.id, name: m.name, seed: s.cfg.seed, year: Math.floor(s.tick / ticksPerYear(s.cfg)) + 1, pop: s.agents.length, savedAt: Date.now(), auto: m.auto, scenario: m.scenario, cam: m.cam };
+        const done = (ok: boolean) => { const msg: SavedMsg = { t: 'saved', ok, auto: m.auto, meta }; ctx.postMessage(msg); };
+        // The store copies the whole world at the moment of the call, so the simulation can go straight on.
+        putSave({ ...meta, state: s }).then(() => done(true), () => done(false));
       }
+      break;
+    case 'export':
+      if (sim) {
+        const s = sim.s;
+        const msg: ExportMsg = { t: 'export', blob: new Blob([encodeState(s)], { type: 'application/json' }), seed: s.cfg.seed, year: Math.floor(s.tick / ticksPerYear(s.cfg)) + 1 };
+        ctx.postMessage(msg);
+      }
+      break;
+    case 'skip':
+      startSkip(m.years);
+      break;
+    case 'stopskip':
+      if (skip) skip.stop = true;
+      break;
+    case 'history':
+      if (sim) { const msg: HistoryMsg = { t: 'history', rows: sim.s.history }; ctx.postMessage(msg); }
       break;
     case 'speed':
       tps = m.tps;

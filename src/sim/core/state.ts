@@ -26,9 +26,10 @@ export const enum Act {
   Flee = 20,
   Tinker = 21,
   Craft = 22,
+  Preach = 23,
 }
-export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting', 'Praying', 'Stealing food', 'Fighting', 'Fleeing', 'Trying to make something', 'Making something'];
-export const ACT_COUNT = 23;
+export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting', 'Praying', 'Stealing food', 'Fighting', 'Fleeing', 'Trying to make something', 'Making something', 'Preaching'];
+export const ACT_COUNT = 24;
 
 export interface Relation { id: number; a: number } // affinity -1..1
 export interface Memory { t: number; k: string; id?: number; s?: string }
@@ -112,6 +113,9 @@ export interface Agent {
   immune: number; // immune to the sickness until this tick
   faith: number; // 0..1, belief that an unseen power acts in the world
   prayed: number; // tick of a prayer still waiting for an answer, -1 if none
+  prophet: number; // tick at which the god spoke to them, -1 if never
+  creed: number; // the commandment they hold (see systems/belief.ts), 0 if none
+  preachAt: number; // tick before which they will not preach again
   grudge: Grudge[]; // people who robbed or struck them, or killed their kin
   foe: number; // id of whoever last struck them, -1 if no one
   foeTick: number;
@@ -200,6 +204,11 @@ export interface YearStats {
   meanFaith: number;
   prayers: number;
   answered: number;
+  prophets: number; // living people the god has spoken to
+  creeds: number[]; // living people who hold each commandment
+  sermons: number; // this year
+  converted: number; // people brought to belief by preaching this year
+  alms: number; // food given to the hungry because of a commandment this year
   raids: number;
   killed: number;
   wars: number; // wars under way at the end of the year
@@ -238,6 +247,9 @@ export interface Counters {
   prayers: number; // this year
   answered: number; // this year
   faithMark: number; // bitmask: 1 = belief exists, 2 = half the world believes
+  sermons: number; // this year
+  converted: number; // this year
+  alms: number; // food given under a commandment this year
   raids: number; // thefts from other people's huts this year
   killed: number; // people killed by people this year
   attempts: number; // things people tried to make this year
@@ -262,4 +274,6 @@ export interface SimState {
   history: YearStats[];
   c: Counters;
   possessed: number; // id of the person the player inhabits, -1 if none
+  /** What the player has made of themselves: the name people know them by, and the commandment last given. */
+  god: { name: string; decree: number };
 }

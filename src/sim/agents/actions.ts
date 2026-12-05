@@ -8,7 +8,7 @@ import { addRel, ageYears, canConceive, cheb, closeKin, eligible, getRel } from 
 import { buildHut, joinHome, storeCap } from '../systems/structures';
 import { canSow } from '../systems/farming';
 import { killAnimal } from '../systems/animals';
-import { shareFaith } from '../systems/belief';
+import { giveAlms, isProphet, preach, shareCreed, shareFaith } from '../systems/belief';
 import { provoke, robbed, settlementOf, strike } from '../systems/conflict';
 import { K, teach, tryDiscover } from './knowledge';
 import { addMem } from './memory';
@@ -74,6 +74,9 @@ export function interact(sim: Simulation, a: Agent, b: Agent) {
   addRel(a, b.id, 0.1 + kin + creed);
   addRel(b, a.id, 0.1 + kin + creed);
   shareFaith(sim, a, b);
+  shareCreed(sim, a, b);
+  giveAlms(sim, a, b);
+  giveAlms(sim, b, a);
   // Share knowledge of a foraging site.
   if (a.memFood.length > 0) remember(b, a.memFood[a.memFood.length - 1]);
   if (b.memFood.length > 0) remember(a, b.memFood[b.memFood.length - 1]);
@@ -321,6 +324,23 @@ export function execute(sim: Simulation, a: Agent) {
     case Act.Flee:
       if (arrive(sim, a, 0)) done(sim, a);
       break;
+    case Act.Preach: {
+      const t = sim.byId.get(a.targetId);
+      if (!t || !t.alive) { done(sim, a); break; }
+      if (cheb(a.x, a.y, t.x, t.y) > cfg.preachReach) {
+        // Walk up to them; they may have moved on since the last look.
+        if (a.tx !== t.x || a.ty !== t.y) { a.tx = t.x; a.ty = t.y; a.path = []; }
+        arrive(sim, a, cfg.preachReach);
+        break;
+      }
+      if (++a.work >= cfg.preachTicks) {
+        preach(sim, a, t);
+        a.preachAt = s.tick + cfg.preachRestDays * cfg.ticksPerDay * (isProphet(a) ? 1 : 3);
+        a.social = Math.min(1, a.social + 0.2);
+        done(sim, a);
+      }
+      break;
+    }
     case Act.Tinker:
       if (++a.work >= cfg.tinkerTicks) {
         tinker(sim, a);

@@ -398,6 +398,15 @@ export class Renderer {
         if (dots) ctx.fillRect(Math.round(wx * z + ox - 2), Math.round(wy * z + oy - 5), 4, 4);
         else { ctx.fillRect(Math.round(wx * z + ox - u * 1.5), Math.round((wy - SPR_H - 2) * z + oy), u * 3, u); ctx.fillRect(Math.round(wx * z + ox - u / 2), Math.round((wy - SPR_H - 2) * z + oy - u), u, u * 3); }
       }
+      if (flags & 8) {
+        // A prophet: a gold ring over the head, for as long as they live.
+        const u = Math.max(1, Math.round(z * 0.5));
+        const cx = Math.round(wx * z + ox), top = dots ? Math.round(wy * z + oy - 7) : Math.round((wy - SPR_H - 4.5) * z + oy);
+        const hw = dots ? 3 : Math.max(2, Math.round(z * 2.2));
+        ctx.fillStyle = '#ffe08a';
+        ctx.fillRect(cx - hw, top, hw * 2, u); ctx.fillRect(cx - hw, top + u * 2, hw * 2, u);
+        ctx.fillRect(cx - hw - u, top + u, u, u); ctx.fillRect(cx + hw, top + u, u, u);
+      }
       if (id === this.selectedId) {
         ctx.strokeStyle = 'rgba(255,240,170,0.95)';
         ctx.lineWidth = Math.max(2, z * 0.4);

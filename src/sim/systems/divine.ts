@@ -3,7 +3,7 @@ import { rint, rnd } from '../core/rng';
 import type { Simulation } from '../sim';
 import { killAnimal, spawnAnimal } from './animals';
 import { endSickness, infect } from './plague';
-import { answerPrayers } from './belief';
+import { answerPrayers, callProphet, decree } from './belief';
 import type { SimEvent } from '../core/state';
 import { randomGenome } from '../agents/genome';
 import { addRel, cheb } from '../agents/relations';
@@ -26,6 +26,9 @@ export type Command =
   | { type: 'heal'; x: number; y: number; r: number }
   | { type: 'terrain'; x: number; y: number; r: number; delta: number }
   | { type: 'gene'; id: number; gene: number; value: number }
+  | { type: 'prophet'; id: number }
+  | { type: 'decree'; creed: number }
+  | { type: 'godname'; name: string }
   | { type: 'possess'; id: number }
   | { type: 'release' }
   | { type: 'mortal'; do: MortalDo; dx?: number; dy?: number };
@@ -97,6 +100,9 @@ export function applyCommand(sim: Simulation, cmd: Command) {
     quiet(sim, { t: s.tick, type: 'divine', s: 'gene', a: a.id, an: a.name, x: a.x, y: a.y });
     return;
   }
+  if (cmd.type === 'prophet') { const a = sim.byId.get(cmd.id); if (a) callProphet(sim, a); return; }
+  if (cmd.type === 'decree') { decree(sim, cmd.creed); return; }
+  if (cmd.type === 'godname') { s.god.name = cmd.name.replace(/[^\p{L}\p{N} '\-]/gu, '').trim().slice(0, 24); return; }
   if (cmd.type === 'possess') { possess(sim, cmd.id); return; }
   if (cmd.type === 'release') { release(sim); return; }
   if (cmd.type === 'mortal') { mortalAct(sim, cmd.do, cmd.dx, cmd.dy); return; }

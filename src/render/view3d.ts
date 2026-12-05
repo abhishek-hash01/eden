@@ -622,7 +622,7 @@ export class View3D {
     const h = this.host;
     const o = this.octx;
     const dpr = pixelRatio();
-    // Marks over heads: sick (green), waiting on a prayer (gold); a ring under the selected person.
+    // Marks over heads: sick (green), waiting on a prayer (gold), a prophet (gold ring); a ring under the selected person.
     for (const m of marks) {
       if (m.sel) { o.strokeStyle = 'rgba(255,240,170,0.95)'; o.lineWidth = 2 * dpr; if (this.ring(m.x, m.z, 0.55 * grow)) o.stroke(); }
       if (m.flags === 0) continue;
@@ -632,6 +632,7 @@ export class View3D {
       if (m.flags & 1) { o.fillStyle = '#b4e66e'; o.fillRect(s[0] - u / 2, s[1] - u / 2, u, u); }
       if (m.flags & 2) { o.fillStyle = '#ffe08a'; o.fillRect(s[0] - u / 2, s[1] - u * (m.flags & 1 ? 2.6 : 1.2), u, u * 1.8); }
       if (m.flags & 4) { o.fillStyle = '#ff5a4a'; o.fillRect(s[0] - u * 1.5, s[1] - u * 0.5, u * 3, u); o.fillRect(s[0] - u * 0.5, s[1] - u * 1.5, u, u * 3); }
+      if (m.flags & 8) { o.strokeStyle = '#ffe08a'; o.lineWidth = Math.max(1.5 * dpr, u * 0.45); o.beginPath(); o.ellipse(s[0], s[1] - u * 1.4, u * 1.9, u * 0.75, 0, 0, Math.PI * 2); o.stroke(); }
     }
     // Effects of god powers and life events.
     for (let i = h.effects.length - 1; i >= 0; i--) {
