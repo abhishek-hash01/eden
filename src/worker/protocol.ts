@@ -1,12 +1,14 @@
 import type { SimConfig } from '../sim/core/config';
-import type { SimEvent, Settlement } from '../sim/core/state';
+import type { SimEvent, SimState, Settlement } from '../sim/core/state';
 import type { Command, InspectData } from '../sim/sim';
 
 export type ToWorker =
   | { t: 'init'; cfg: Partial<SimConfig> }
   | { t: 'speed'; tps: number } // 0 = paused, Infinity = max
   | { t: 'cmd'; cmd: Command }
-  | { t: 'inspect'; id: number };
+  | { t: 'inspect'; id: number }
+  | { t: 'save'; id: string; name: string }
+  | { t: 'load'; state: SimState };
 
 export interface WorldMsg {
   t: 'world';
@@ -39,6 +41,7 @@ export interface FrameStats {
   huts: number;
   births: number;
   deaths: number;
+  seed: number;
 }
 
 /** Per-agent stride in FrameMsg.agents. */
@@ -54,6 +57,11 @@ export interface FrameMsg {
   stats: FrameStats;
   events: SimEvent[];
   inspect?: InspectData | null;
+  possessed: number;
+  /** True on the first frame of a new or loaded world: the client should drop what it knew. */
+  fresh: boolean;
 }
 
-export type FromWorker = WorldMsg | LayersMsg | FrameMsg;
+export interface SavedMsg { t: 'saved'; id: string; name: string; seed: number; year: number; pop: number; state: SimState }
+
+export type FromWorker = WorldMsg | LayersMsg | FrameMsg | SavedMsg;

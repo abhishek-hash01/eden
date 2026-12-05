@@ -1,11 +1,14 @@
 import { ticksPerYear } from '../core/config';
 import { rint, rnd } from '../core/rng';
 import type { Simulation } from '../sim';
+import type { SimEvent } from '../core/state';
 import { randomGenome } from '../agents/genome';
 import { addRel, cheb } from '../agents/relations';
 import { Biome, MOVE_COST, isWater } from '../world/world';
 import { classifyTile, computeRegions, floodOcean } from '../world/worldgen';
 import { removeStructure } from './structures';
+import { witness } from '../agents/memory';
+import { MortalDo, mortalAct, possess, release } from './mortal';
 
 /** Every way the player can touch the world. Commands are the only entry point, so a command log replays a timeline. */
 export type Command =
@@ -14,7 +17,10 @@ export type Command =
   | { type: 'rain'; x: number; y: number; r: number }
   | { type: 'smite'; x: number; y: number; r: number }
   | { type: 'heal'; x: number; y: number; r: number }
-  | { type: 'terrain'; x: number; y: number; r: number; delta: number };
+  | { type: 'terrain'; x: number; y: number; r: number; delta: number }
+  | { type: 'possess'; id: number }
+  | { type: 'release' }
+  | { type: 'mortal'; do: MortalDo; dx?: number; dy?: number };
 
 function forTiles(sim: Simulation, cx: number, cy: number, r: number, fn: (j: number, falloff: number) => void) {
   const { w, h } = sim.s.world;
@@ -60,11 +66,26 @@ function reclassifyAll(sim: Simulation) {
   }
 }
 
+/** Log a divine act, but not once per brush stroke: repeats of the same act within two days are folded together. */
+function quiet(sim: Simulation, e: SimEvent) {
+  const ev = sim.s.events;
+  for (let k = ev.length - 1; k >= 0 && k >= ev.length - 30; k--) {
+    if (ev[k].type === 'divine' && ev[k].s === e.s && e.t - ev[k].t < 40) return;
+  }
+  sim.ev(e);
+}
+
 export function applyCommand(sim: Simulation, cmd: Command) {
   const s = sim.s;
   const world = s.world;
   const { w, h } = world;
+  if (cmd.type === 'possess') { possess(sim, cmd.id); return; }
+  if (cmd.type === 'release') { release(sim); return; }
+  if (cmd.type === 'mortal') { mortalAct(sim, cmd.do, cmd.dx, cmd.dy); return; }
   if (cmd.x < 0 || cmd.y < 0 || cmd.x >= w || cmd.y >= h) return;
+  sim.rebuildGrid();
+  // People nearby see the hand of something they cannot explain, and remember it.
+  const seen = (kind: string, r: number) => witness(sim, cmd.x, cmd.y, r + 9, 'miracle', kind);
   switch (cmd.type) {
     case 'spawn': {
       const made: number[] = [];
@@ -79,7 +100,7 @@ export function applyCommand(sim: Simulation, cmd: Command) {
         }
       }
       for (const i of made) for (const j of made) if (i !== j) addRel(sim.byId.get(i)!, j, 0.12);
-      if (made.length) sim.ev({ t: s.tick, type: 'divine', s: 'spawn', x: cmd.x, y: cmd.y, n: made.length });
+      if (made.length) { seen('spawn', 2); sim.ev({ t: s.tick, type: 'divine', s: 'spawn', x: cmd.x, y: cmd.y, n: made.length }); }
       break;
     }
     case 'bless': {
@@ -92,7 +113,8 @@ export function applyCommand(sim: Simulation, cmd: Command) {
         world.food[j] = world.foodCap[j];
       });
       world.version++;
-      sim.ev({ t: s.tick, type: 'divine', s: 'bless', x: cmd.x, y: cmd.y });
+      seen('bless', cmd.r);
+      quiet(sim, { t: s.tick, type: 'divine', s: 'bless', x: cmd.x, y: cmd.y });
       break;
     }
     case 'rain': {
@@ -100,12 +122,12 @@ export function applyCommand(sim: Simulation, cmd: Command) {
         world.food[j] = world.foodCap[j];
         world.wood[j] = Math.min(world.woodCap[j], world.wood[j] + world.woodCap[j] * 0.15);
       });
-      sim.ev({ t: s.tick, type: 'divine', s: 'rain', x: cmd.x, y: cmd.y });
+      seen('rain', cmd.r);
+      quiet(sim, { t: s.tick, type: 'divine', s: 'rain', x: cmd.x, y: cmd.y });
       break;
     }
     case 'smite': {
       let killed = 0;
-      sim.rebuildGrid();
       const victims: number[] = [];
       sim.near(cmd.x, cmd.y, cmd.r, (a) => { if (a.alive && cheb(a.x, a.y, cmd.x, cmd.y) <= cmd.r) victims.push(a.id); });
       for (const id of victims) { const a = sim.byId.get(id); if (a && a.alive) { sim.kill(a, 'divine wrath'); killed++; } }
@@ -115,12 +137,13 @@ export function applyCommand(sim: Simulation, cmd: Command) {
         if (world.struct[j] >= 0) { const st = sim.structById.get(world.struct[j]); if (st) removeStructure(sim, st); }
       });
       sim.compact();
+      sim.rebuildGrid();
+      seen('smite', cmd.r);
       sim.ev({ t: s.tick, type: 'divine', s: 'smite', x: cmd.x, y: cmd.y, n: killed });
       break;
     }
     case 'heal': {
       let n = 0;
-      sim.rebuildGrid();
       sim.near(cmd.x, cmd.y, cmd.r, (a) => {
         if (!a.alive) return;
         a.health = 1;
@@ -129,14 +152,16 @@ export function applyCommand(sim: Simulation, cmd: Command) {
         a.energy = Math.max(a.energy, 0.85);
         n++;
       });
-      if (n) sim.ev({ t: s.tick, type: 'divine', s: 'heal', x: cmd.x, y: cmd.y, n });
+      if (n) { seen('heal', cmd.r); sim.ev({ t: s.tick, type: 'divine', s: 'heal', x: cmd.x, y: cmd.y, n }); }
       break;
     }
     case 'terrain': {
       forTiles(sim, cmd.x, cmd.y, cmd.r, (j, f) => { world.elev[j] += cmd.delta * (0.35 + 0.65 * f); });
       reclassifyAll(sim);
       sim.compact();
-      sim.ev({ t: s.tick, type: 'divine', s: cmd.delta > 0 ? 'raise' : 'lower', x: cmd.x, y: cmd.y });
+      sim.rebuildGrid();
+      seen(cmd.delta > 0 ? 'raise' : 'lower', cmd.r);
+      quiet(sim, { t: s.tick, type: 'divine', s: cmd.delta > 0 ? 'raise' : 'lower', x: cmd.x, y: cmd.y });
       break;
     }
   }

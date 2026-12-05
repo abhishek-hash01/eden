@@ -1,55 +1,98 @@
-import { useEffect, useReducer, useState } from 'preact/hooks';
+import { useEffect, useReducer, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
 import { Game, SPEED_LABELS, TOOLS } from '../game';
-import { SEASON_NAMES } from '../sim/core/config';
+import { DEFAULT_CONFIG, SEASON_NAMES, SimConfig } from '../sim/core/config';
 import { ACT_NAMES } from '../sim/core/state';
 import { GENE_NAMES } from '../sim/agents/genome';
 import type { InspectData, PersonRef } from '../sim/sim';
+import { KNOBS, SCENARIOS } from '../scenarios';
 
 function useGame(game: Game) {
   const [, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => game.subscribe(() => bump(0)), [game]);
 }
 
-function Bar({ label, v, color }: { label: string; v: number; color: string }) {
+function Bar({ label, v, color, wide }: { label: string; v: number; color: string; wide?: boolean }) {
   return (
     <div class="bar">
-      <span class="bar-label">{label}</span>
+      <span class={wide ? 'bar-label wide' : 'bar-label'}>{label}</span>
       <span class="bar-track"><span class="bar-fill" style={{ width: `${Math.round(Math.max(0, Math.min(1, v)) * 100)}%`, background: color }} /></span>
     </div>
   );
 }
 
-function Person({ game, p }: { game: Game; p: PersonRef | null }) {
+const yearText = (y: number) => (y < 1 ? 'before Year 1' : `Year ${y}`);
+
+function Person({ game, p, years }: { game: Game; p: PersonRef | null; years?: boolean }) {
   if (!p) return <span class="muted">unknown</span>;
-  if (!p.alive) return <span class="dead">{p.name} †</span>;
-  return <a class="person" onClick={() => game.select(p.id, game.following)}>{p.name}</a>;
+  return (
+    <a class={p.alive ? 'person' : 'person dead'} onClick={() => game.select(p.id, game.following && p.alive)} title={p.alive ? 'alive' : `died of ${p.cause}, ${yearText(p.dy)}`}>
+      {p.name}{p.alive ? '' : ' †'}{years ? <span class="yrs"> {p.by < 1 ? '·' : p.by}–{p.alive ? '' : p.dy}</span> : null}
+    </a>
+  );
 }
 
+function People({ game, list, years }: { game: Game; list: PersonRef[]; years?: boolean }) {
+  if (!list.length) return <span class="muted">none</span>;
+  return <span class="wrap">{list.map((p) => <Person game={game} p={p} years={years} />)}</span>;
+}
+
+const MIRACLE: Record<string, string> = {
+  spawn: 'Saw people step out of nothing', smite: 'Saw lightning fall from a clear sky', bless: 'Saw barren land turn green', rain: 'Saw rain come from nowhere',
+  heal: 'Saw the sick made whole by no hand', raise: 'Saw the earth rise', lower: 'Saw the land sink into the sea',
+};
+function memoryText(m: InspectData['memories'][number]): string {
+  switch (m.k) {
+    case 'bond': return `Became partners with ${m.who}`;
+    case 'child': return `${m.who} was born`;
+    case 'lost': return `Their ${m.s}, ${m.who}, died`;
+    case 'hut': return 'Built a home';
+    case 'hunger': return 'Went hungry';
+    case 'moved': return 'Left for new land';
+    case 'miracle': return MIRACLE[m.s] ?? 'Saw something that cannot be explained';
+  }
+  return m.k;
+}
+
+type Tab = 'life' | 'mind' | 'memory' | 'family' | 'genes';
+
 function Inspector({ game, d }: { game: Game; d: InspectData }) {
-  const [tab, setTab] = useState<'life' | 'mind' | 'genes'>('life');
+  const [tabRaw, setTab] = useState<Tab>('life');
+  const tab: Tab = !d.alive && (tabRaw === 'life' || tabRaw === 'mind' || tabRaw === 'memory') ? 'family' : tabRaw;
+  const tabs: Tab[] = d.alive ? ['life', 'mind', 'memory', 'family', 'genes'] : ['family', 'genes'];
   const stage = d.age < 2 ? 'Infant' : d.age < 9 ? 'Child' : d.age < d.maturity ? 'Youth' : d.age < 50 ? 'Adult' : 'Elder';
   const scores = d.scores.map((v, i) => ({ v, i })).filter((s) => s.v > 0.01).sort((a, b) => b.v - a.v).slice(0, 7);
   const top = scores.length ? scores[0].v : 1;
+  const f = d.family;
   return (
     <div class="panel inspector">
       <div class="insp-head">
         <div>
-          <div class="insp-name">{d.name}</div>
-          <div class="muted">{stage} · {d.sex === 0 ? 'female' : 'male'} · {Math.floor(d.age)} years · generation {d.gen}</div>
+          <div class="insp-name">{d.name}{d.alive ? '' : ' †'}</div>
+          {d.alive
+            ? <div class="muted">{stage} · {d.sex === 0 ? 'female' : 'male'} · {Math.floor(d.age)} years · generation {d.gen}</div>
+            : <div class="muted">{d.sex === 0 ? 'Woman' : 'Man'} of generation {d.gen} · born {yearText(d.bornYear)} · died of {d.cause}, aged {Math.floor(d.age)}</div>}
         </div>
-        <button class="x" onClick={() => game.select(-1)}>×</button>
+        {game.mortalId < 0 && <button class="x" onClick={() => game.select(-1)}>×</button>}
       </div>
-      <div class="intent">{d.actName}{d.pregnantDays >= 0 ? ` · with child (${d.pregnantDays} days)` : ''}</div>
-      <div class="row-buttons">
-        <button class={game.following ? 'on' : ''} onClick={() => game.toggleFollow()}>{game.following ? 'Following' : 'Follow'} (F)</button>
-      </div>
-      <Bar label="Health" v={d.health} color="#e06c6c" />
-      <Bar label="Food" v={d.full} color="#e0a84f" />
-      <Bar label="Water" v={d.water} color="#5aa9e6" />
-      <Bar label="Energy" v={d.energy} color="#b9d65b" />
-      <Bar label="Company" v={d.social} color="#d58be0" />
+      {d.alive && <div class="intent">{d.actName}{d.pregnantDays >= 0 ? ` · with child (${d.pregnantDays} days)` : ''}</div>}
+      {d.alive && game.mortalId < 0 && (
+        <div class="row-buttons">
+          <button class={game.following ? 'on' : ''} onClick={() => game.toggleFollow()}>{game.following ? 'Following' : 'Follow'} (F)</button>
+          {d.age >= 2 && <button class="descend" onClick={() => game.possess()}>Descend into {d.name}</button>}
+        </div>
+      )}
+      {d.alive && (
+        <>
+          <Bar label="Health" v={d.health} color="#e06c6c" />
+          <Bar label="Food" v={d.full} color="#e0a84f" />
+          <Bar label="Water" v={d.water} color="#5aa9e6" />
+          <Bar label="Energy" v={d.energy} color="#b9d65b" />
+          <Bar label="Company" v={d.social} color="#d58be0" />
+        </>
+      )}
       <div class="tabs">
-        {(['life', 'mind', 'genes'] as const).map((t) => <button class={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'life' ? 'Life' : t === 'mind' ? 'Mind' : 'Genes'}</button>)}
+        {tabs.map((t) => <button class={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
       </div>
       {tab === 'life' && (
         <div class="tab-body">
@@ -57,16 +100,20 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
           <div class="kv"><span>Home</span><span>{d.home ? `${d.home.settlement || 'a lone hut'} · ${d.home.food.toFixed(0)} food stored` : 'none'}</span></div>
           <div class="kv"><span>Standing on</span><span>{d.biome}</span></div>
           <div class="kv"><span>Partner</span><span>{d.partner ? <Person game={game} p={d.partner} /> : <span class="muted">none</span>}</span></div>
-          <div class="kv"><span>Mother</span><span>{d.mother ? <Person game={game} p={d.mother} /> : <span class="muted">made by a god</span>}</span></div>
-          <div class="kv"><span>Father</span><span>{d.father ? <Person game={game} p={d.father} /> : <span class="muted">made by a god</span>}</span></div>
-          <div class="kv top"><span>Children</span><span class="wrap">{d.children.length ? d.children.map((c) => <Person game={game} p={c} />) : <span class="muted">none</span>}</span></div>
-          <div class="kv top"><span>Closest to</span><span class="wrap">{d.friends.length ? d.friends.map((f) => <Person game={game} p={f.ref} />) : <span class="muted">no one</span>}</span></div>
+          <div class="kv top"><span>Children</span><People game={game} list={d.children} /></div>
+          <div class="sub">People in their life</div>
+          {d.relations.length === 0 && <div class="muted">No one yet.</div>}
+          {d.relations.map((r) => (
+            <div class="kv"><span><Person game={game} p={r.ref} /></span><span class={r.kind === 'rival' ? 'rival' : 'muted'}>{r.kind} · {r.a >= 0 ? '+' : ''}{r.a.toFixed(2)}</span></div>
+          ))}
         </div>
       )}
       {tab === 'mind' && (
         <div class="tab-body">
-          <div class="muted small">What this person is weighing right now. The highest score wins.</div>
-          {scores.map((s) => (
+          {d.controlled
+            ? <div class="muted small">You are deciding for this person. Their own judgement returns when you leave.</div>
+            : <div class="muted small">What this person is weighing right now. The highest score wins.</div>}
+          {!d.controlled && scores.map((s) => (
             <div class="bar">
               <span class="bar-label wide">{ACT_NAMES[s.i]}</span>
               <span class="bar-track"><span class="bar-fill" style={{ width: `${Math.round((s.v / top) * 100)}%`, background: s.i === d.act ? '#f0d48a' : '#7d86a8' }} /></span>
@@ -75,6 +122,27 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
           ))}
           <div class="kv"><span>Foraging skill</span><span>{Math.round(d.skillForage * 100)}%</span></div>
           <div class="kv"><span>Building skill</span><span>{Math.round(d.skillBuild * 100)}%</span></div>
+        </div>
+      )}
+      {tab === 'memory' && (
+        <div class="tab-body">
+          <div class="muted small">What this person has lived through, most recent first.</div>
+          {d.memories.length === 0 && <div class="muted">Nothing worth remembering yet.</div>}
+          {d.memories.map((m) => <div class="kv"><span>{yearText(m.year)}</span><span class={m.k === 'miracle' ? 'gold' : ''}>{memoryText(m)}</span></div>)}
+        </div>
+      )}
+      {tab === 'family' && (
+        <div class="tab-body">
+          <div class="kv top"><span>Grandparents</span><People game={game} list={f.grandparents} years /></div>
+          <div class="kv"><span>Mother</span><span>{d.mother ? <Person game={game} p={d.mother} years /> : <span class="muted">made by a god</span>}</span></div>
+          <div class="kv"><span>Father</span><span>{d.father ? <Person game={game} p={d.father} years /> : <span class="muted">made by a god</span>}</span></div>
+          <div class="kv top"><span>Siblings</span><People game={game} list={f.siblings} years /></div>
+          <div class="kv top"><span>Children</span><People game={game} list={d.children} years /></div>
+          <div class="kv top"><span>Grandchildren</span><People game={game} list={f.grandchildren} years /></div>
+          <div class="kv"><span>Descendants</span><span>{f.descendants} born · {f.living} living</span></div>
+          <div class="sub">Mother's line, back to the first</div>
+          {f.lineage.length === 0 ? <div class="muted">This person is a founder.</div>
+            : <div class="lineage">{f.lineage.map((p, i) => <span>{i > 0 && <span class="muted"> ← </span>}<Person game={game} p={p} /></span>)}<span class="muted"> (founder)</span></div>}
         </div>
       )}
       {tab === 'genes' && (
@@ -87,12 +155,139 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
   );
 }
 
+function MortalBar({ game, d }: { game: Game; d: InspectData }) {
+  const c = d.ctx;
+  const Btn = ({ k, on, children, act }: { k: string; on: boolean; children: ComponentChildren; act: () => void }) => (
+    <button class="mbtn" disabled={!on} onClick={act}><span class="key">{k}</span>{children}</button>
+  );
+  const gather = c.tileFood >= 0.05 ? `Gather food (${c.tileFood.toFixed(1)} here)` : c.tileWood >= 0.3 ? `Cut wood (${d.invWood.toFixed(0)}/${c.woodCost})` : 'Nothing to gather';
+  return (
+    <div class="panel mortal">
+      <div class="mortal-title">You walk the earth as <b>{d.name}</b> <span class="muted">· WASD to walk · you hunger, thirst and tire as they do</span></div>
+      <div class="mortal-actions">
+        <Btn k="E" on={c.tileFood >= 0.05 || c.tileWood >= 0.3} act={() => game.mortal('gather')}>{gather}</Btn>
+        <Btn k="F" on={d.invFood > 0.05} act={() => game.mortal('eat')}>Eat ({d.invFood.toFixed(1)} carried)</Btn>
+        <Btn k="Q" on act={() => game.mortal('drink')}>{c.canDrink ? 'Drink' : 'Walk to water'}</Btn>
+        <Btn k="R" on act={() => game.mortal('rest')}>{c.atHome ? 'Sleep at home' : 'Sleep here'}</Btn>
+        <Btn k="T" on={c.near !== ''} act={() => game.mortal('talk')}>{c.near ? `Talk with ${c.near}` : 'No one near'}</Btn>
+        <Btn k="G" on={c.canMate} act={() => game.mortal('mate')}>{c.partnerNear ? 'Lie with partner' : 'Partner not near'}</Btn>
+        <Btn k="B" on={c.canBuild} act={() => game.mortal('build')}>Build a hut</Btn>
+        <Btn k="X" on={c.atHome} act={() => game.mortal('store')}>{d.invFood > 0.5 ? 'Store food' : 'Take food'}</Btn>
+        <button class="mbtn leave" onClick={() => game.release()}><span class="key">Esc</span>Return to the heavens</button>
+      </div>
+    </div>
+  );
+}
+
+function Chronicle({ game, onClose }: { game: Game; onClose: () => void }) {
+  const [all, setAll] = useState(false);
+  const lines = (all ? [...game.chronicle, ...game.routine].sort((a, b) => a.t - b.t) : game.chronicle).slice(-400).reverse();
+  let lastYear = -1;
+  return (
+    <div class="panel chronicle">
+      <div class="panel-head">
+        <span class="panel-title">Chronicle</span>
+        <label class="muted"><input type="checkbox" checked={all} onChange={(e) => setAll((e.target as HTMLInputElement).checked)} /> every birth and death</label>
+        <button class="x" onClick={onClose}>×</button>
+      </div>
+      <div class="chron-body">
+        {lines.length === 0 && <div class="muted">Nothing has happened yet.</div>}
+        {lines.map((l) => {
+          const head = l.year !== lastYear;
+          lastYear = l.year;
+          return (
+            <>
+              {head && <div class="chron-year">Year {l.year}</div>}
+              <div class={`chron-line ${l.kind}`} onClick={() => {
+                if (l.a !== undefined && (l.routine || l.kind === 'record')) game.select(l.a);
+                if (l.x !== undefined && l.y !== undefined) game.renderer.focusTile(l.x, l.y);
+              }}>{l.text}</div>
+            </>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Timelines({ game, onClose }: { game: Game; onClose: () => void }) {
+  const s = game.stats;
+  const [name, setName] = useState('');
+  const file = useRef<HTMLInputElement>(null);
+  const def = s ? `Seed ${s.seed} · Year ${s.year + 1}` : 'World';
+  return (
+    <div class="modal-back" onClick={onClose}>
+      <div class="panel modal" onClick={(e) => e.stopPropagation()}>
+        <div class="panel-head"><span class="panel-title">Timelines</span><button class="x" onClick={onClose}>×</button></div>
+        <div class="muted small">A save holds the entire world at one instant. Return to it as often as you like: each return is a new branch that starts identical and diverges only through what you do differently.</div>
+        <div class="save-row">
+          <input class="grow" placeholder={def} value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          <button onClick={() => { game.save(name.trim() || def); setName(''); }}>Save this moment</button>
+          <button onClick={() => game.exportFile()}>Export file</button>
+          <button onClick={() => file.current?.click()}>Import file</button>
+          <input ref={file} type="file" accept=".json" style={{ display: 'none' }} onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) { game.importFile(f); onClose(); } }} />
+        </div>
+        <div class="save-list">
+          {game.saves.length === 0 && <div class="muted">No saved moments yet.</div>}
+          {game.saves.map((sv) => (
+            <div class="save-item">
+              <div class="grow"><b>{sv.name}</b><div class="muted">seed {sv.seed} · Year {sv.year} · {sv.pop} people · saved {new Date(sv.savedAt).toLocaleString()}</div></div>
+              <button onClick={() => { game.load(sv.id); onClose(); }}>Branch from here</button>
+              <button onClick={() => game.remove(sv.id)}>Delete</button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NewWorld({ game, onClose }: { game: Game; onClose: () => void }) {
+  const [sc, setSc] = useState(SCENARIOS[0]);
+  const [seed, setSeed] = useState('');
+  const [over, setOver] = useState<Partial<SimConfig>>({});
+  const cfg = { ...DEFAULT_CONFIG, ...sc.cfg, ...over };
+  return (
+    <div class="modal-back" onClick={onClose}>
+      <div class="panel modal wide" onClick={(e) => e.stopPropagation()}>
+        <div class="panel-head"><span class="panel-title">Design an experiment</span><button class="x" onClick={onClose}>×</button></div>
+        <div class="muted small">You set the starting conditions. Nothing after the first moment is scripted.</div>
+        <div class="nw">
+          <div class="nw-list">
+            {SCENARIOS.map((s) => (
+              <button class={s.id === sc.id ? 'scen on' : 'scen'} onClick={() => { setSc(s); setOver({}); }}>
+                <b>{s.name}</b><span>{s.blurb}</span>
+              </button>
+            ))}
+          </div>
+          <div class="nw-knobs">
+            {KNOBS.map((k) => (
+              <label class="knob">
+                <span>{k.label}</span>
+                <input type="range" min={k.min} max={k.max} step={k.step} value={cfg[k.key] as number}
+                  onInput={(e) => setOver({ ...over, [k.key]: Number((e.target as HTMLInputElement).value) })} />
+                <span class="num wide">{k.fmt(cfg[k.key] as number)}</span>
+              </label>
+            ))}
+            <label class="knob"><span>Seed</span>
+              <input class="seed-in" placeholder="random" value={seed} onInput={(e) => setSeed((e.target as HTMLInputElement).value.replace(/\D/g, '').slice(0, 7))} />
+              <span class="num wide muted">same seed, same world</span>
+            </label>
+            <button class="begin" onClick={() => { game.newWorld(Number(seed) || Math.floor(Math.random() * 99999) + 1, { ...sc.cfg, ...over }, sc.id); onClose(); }}>Let there be light</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function App({ game }: { game: Game }) {
   useGame(game);
-  const [seedText, setSeedText] = useState('');
+  const [panel, setPanel] = useState<'' | 'chronicle' | 'timelines' | 'new' | 'settlements'>('');
   const s = game.stats;
   const tool = TOOLS.find((t) => t.id === game.tool)!;
-  const log = game.log.slice(-7);
+  const mortal = game.mortalId >= 0;
+  const toggle = (p: typeof panel) => setPanel(panel === p ? '' : p);
   return (
     <div class="hud">
       <div class="panel topbar">
@@ -101,7 +296,7 @@ export function App({ game }: { game: Game }) {
           <>
             <div class="stat"><b>Year {s.year + 1}</b><span>{SEASON_NAMES[s.season]}, day {s.day + 1}</span></div>
             <div class="stat"><b>{s.pop}</b><span>people</span></div>
-            <div class="stat"><b>{game.settlements.length}</b><span>settlements</span></div>
+            <div class="stat click" onClick={() => toggle('settlements')}><b>{game.settlements.length}</b><span>settlements ▾</span></div>
             <div class="stat"><b>{s.huts}</b><span>huts</span></div>
           </>
         )}
@@ -110,30 +305,51 @@ export function App({ game }: { game: Game }) {
         </div>
         {s && <div class="tps">{Math.round(s.tps)} ticks/s</div>}
         <div class="seed">
-          <span class="muted">seed {game.seed}</span>
-          <input placeholder="new seed" value={seedText} onInput={(e) => setSeedText((e.target as HTMLInputElement).value.replace(/\D/g, '').slice(0, 7))} />
-          <button onClick={() => { game.newWorld(Number(seedText) || Math.floor(Math.random() * 99999) + 1); setSeedText(''); }}>New world</button>
+          <button class={panel === 'chronicle' ? 'on' : ''} onClick={() => toggle('chronicle')}>Chronicle</button>
+          <button onClick={() => { game.refreshSaves(); toggle('timelines'); }}>Timelines</button>
+          <button onClick={() => toggle('new')}>New world</button>
         </div>
       </div>
 
-      <div class="panel tools">
-        {TOOLS.map((t, i) => (
-          <button class={game.tool === t.id ? 'tool on' : 'tool'} title={`${t.name} (${i + 1})`} onClick={() => game.setTool(t.id)}>
-            <span class="glyph">{t.glyph}</span><span class="tool-name">{t.name}</span><span class="key">{i + 1}</span>
-          </button>
-        ))}
-      </div>
-      <div class="panel hint">{tool.hint}</div>
+      {panel === 'settlements' && (
+        <div class="panel settlements">
+          {game.settlements.length === 0 && <div class="muted">No settlements yet. They appear when people build huts near each other.</div>}
+          {game.settlements.slice().sort((a, b) => b.pop - a.pop).map((v) => (
+            <div class="kv click" onClick={() => game.renderer.focusTile(v.x, v.y, Math.max(game.renderer.cam.zoom, 4))}>
+              <span class="gold">{v.name}</span><span>{v.pop} people · {v.huts} huts · since Year {Math.floor(v.founded / 480) + 1}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!mortal && (
+        <>
+          <div class="panel tools">
+            {TOOLS.map((t, i) => (
+              <button class={game.tool === t.id ? 'tool on' : 'tool'} title={`${t.name} (${i + 1})`} onClick={() => game.setTool(t.id)}>
+                <span class="glyph">{t.glyph}</span><span class="tool-name">{t.name}</span><span class="key">{i + 1}</span>
+              </button>
+            ))}
+          </div>
+          <div class="panel hint">{tool.hint}</div>
+        </>
+      )}
 
       {game.inspect && <Inspector game={game} d={game.inspect} />}
+      {mortal && game.inspect && game.inspect.alive && <MortalBar game={game} d={game.inspect} />}
 
-      <div class="ticker">
-        {log.map((l, i) => (
-          <div class={`line ${l.kind}`} style={{ opacity: 0.45 + (0.55 * (i + 1)) / log.length }}
-            onClick={() => { if (l.x !== undefined && l.y !== undefined) game.renderer.focusTile(l.x, l.y); }}>{l.text}</div>
-        ))}
-      </div>
-      <div class="keys muted">Wheel zoom · drag or WASD move · Space pause · − / = speed · 1–8 powers · Esc cancel</div>
+      {panel === 'chronicle' ? <Chronicle game={game} onClose={() => setPanel('')} /> : (
+        <div class={mortal ? 'ticker raised' : 'ticker'}>
+          {game.ticker.map((l, i) => (
+            <div class={`line ${l.kind}`} style={{ opacity: 0.45 + (0.55 * (i + 1)) / game.ticker.length }}
+              onClick={() => { if (l.x !== undefined && l.y !== undefined) game.renderer.focusTile(l.x, l.y); }}>{l.text}</div>
+          ))}
+        </div>
+      )}
+      {panel === 'timelines' && <Timelines game={game} onClose={() => setPanel('')} />}
+      {panel === 'new' && <NewWorld game={game} onClose={() => setPanel('')} />}
+      {game.notice && <div class="notice">{game.notice}</div>}
+      {!mortal && <div class="keys muted">seed {game.seed} · Wheel zoom · drag or WASD move · Space pause · − / = speed · 1–8 powers · Esc cancel</div>}
     </div>
   );
 }

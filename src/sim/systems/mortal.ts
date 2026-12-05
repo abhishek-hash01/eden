@@ -1,0 +1,90 @@
+import { Act } from '../core/state';
+import type { Simulation } from '../sim';
+import { ageYears, cheb } from '../agents/relations';
+import { Biome, MOVE_COST } from '../world/world';
+
+export type MortalDo = 'move' | 'gather' | 'drink' | 'rest' | 'eat' | 'talk' | 'mate' | 'build' | 'store';
+
+/**
+ * Mortal Mode. The player replaces the utility brain as the source of decisions for one person;
+ * every choice is carried out by the same action executor and under the same survival rules as everyone else.
+ */
+export function possess(sim: Simulation, id: number) {
+  const s = sim.s;
+  release(sim);
+  const a = sim.byId.get(id);
+  if (!a || ageYears(s.cfg, a, s.tick) < s.cfg.infantYears) return;
+  a.controlled = true;
+  a.act = Act.Idle;
+  a.path.length = 0;
+  s.possessed = id;
+  sim.ev({ t: s.tick, type: 'possess', a: id, an: a.name, x: a.x, y: a.y });
+}
+
+export function release(sim: Simulation) {
+  const s = sim.s;
+  const a = sim.byId.get(s.possessed);
+  if (a) {
+    a.controlled = false;
+    a.act = Act.Idle;
+    a.path.length = 0;
+    a.nextThink = s.tick;
+    sim.ev({ t: s.tick, type: 'release', a: a.id, an: a.name, x: a.x, y: a.y });
+  }
+  s.possessed = -1;
+}
+
+export function mortalAct(sim: Simulation, what: MortalDo, dx = 0, dy = 0) {
+  const s = sim.s;
+  const a = sim.byId.get(s.possessed);
+  if (!a) return;
+  const world = s.world;
+  const W = world.w;
+  const here = a.y * W + a.x;
+  const setHere = (act: Act, targetId = -1) => { a.act = act; a.tx = a.x; a.ty = a.y; a.path.length = 0; a.work = 0; a.targetId = targetId; };
+  switch (what) {
+    case 'move': {
+      const x = a.x + Math.sign(dx), y = a.y + Math.sign(dy);
+      if (x < 0 || y < 0 || x >= W || y >= world.h) return;
+      const j = y * W + x;
+      if (MOVE_COST[world.biome[j]] === 0) return;
+      a.act = Act.Wander; a.tx = x; a.ty = y; a.path = [j]; a.work = 0; a.targetId = -1;
+      break;
+    }
+    case 'gather':
+      if (world.food[here] >= 0.05) setHere(Act.Forage);
+      else if (world.wood[here] >= 0.3) setHere(Act.GatherWood);
+      break;
+    case 'drink': setHere(Act.Drink); break;
+    case 'rest': setHere(Act.Sleep); break;
+    case 'eat': setHere(Act.Eat); break;
+    case 'talk':
+    case 'mate': {
+      if (what === 'mate') {
+        const p = sim.byId.get(a.partner);
+        if (p && cheb(a.x, a.y, p.x, p.y) <= 2) { setHere(Act.Mate, p.id); a.tx = p.x; a.ty = p.y; }
+        break;
+      }
+      let best = -1;
+      let bd = 99;
+      sim.rebuildGrid();
+      sim.near(a.x, a.y, 2, (b) => {
+        if (b === a || ageYears(s.cfg, b, s.tick) < s.cfg.infantYears) return;
+        const d = cheb(a.x, a.y, b.x, b.y);
+        if (d < bd) { bd = d; best = b.id; }
+      });
+      const t = sim.byId.get(best);
+      if (t) { setHere(Act.Socialize, t.id); a.tx = t.x; a.ty = t.y; }
+      break;
+    }
+    case 'build': {
+      const b = world.biome[here];
+      const ok = b === Biome.Grass || b === Biome.Forest || b === Biome.Dry || b === Biome.Sand || b === Biome.Tundra;
+      if (ok && world.struct[here] === -1 && a.invWood >= s.cfg.hutWoodCost) setHere(Act.Build);
+      break;
+    }
+    case 'store':
+      if (a.home >= 0 && world.struct[here] === a.home) setHere(a.invFood > 0.5 ? Act.Deposit : Act.FetchFood);
+      break;
+  }
+}

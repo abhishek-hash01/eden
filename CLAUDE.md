@@ -5,7 +5,8 @@ Browser god-sim / artificial-life sandbox. Full plan and milestone gates: `docs/
 ## Commands
 - `npm run dev` — game at http://localhost:5173
 - `npm test` — simulation rule tests (Vitest)
-- `npm run exp -- <name> --seeds N --years Y` — headless experiments (viability, capacity, settlements, selection, famine)
+- `npx tsx experiments/run.ts <name> --seeds N --years Y` — headless experiments (viability, genes, deaths). In PowerShell `npm run exp -- …` swallows the flags, so call tsx directly.
+- `npx tsx experiments/trace.ts` — replay the last ticks of an agent before a given cause of death (balance debugging)
 - `npm run build` — typecheck + production bundle
 
 ## Invariants (do not break)
@@ -22,3 +23,10 @@ Browser god-sim / artificial-life sandbox. Full plan and milestone gates: `docs/
 - `src/render/` Canvas2D renderer (procedural pixel art, no external assets)
 - `src/ui/` Preact panels
 - `experiments/` headless experiment runner, `tests/` Vitest
+
+## Status
+- **M0, M1 done** (commit `2b3f843`): world, autonomous humans, settlements, god powers.
+- **M2 done**: relations (partner/kin/friend/rival), memories, chronicle from event records, family tab, Mortal Mode (`systems/mortal.ts`), IndexedDB saves + export + branching (`src/save.ts`), scenarios (`src/scenarios.ts`).
+- **M3 next**, in the order given in `docs/PLAN.md`: knowledge + farming, animals, disease/drought/meteor, belief, conflict, scenario editor, gene editing.
+- Time model: 20 ticks/day, 24 days/year (480 ticks/year). Balance is tuned with the viability experiment; rerun it after touching needs, food or reproduction numbers.
+- Settlement events: `founded` (≥ settlementMinHuts huts housing ≥ settlementMinPop), `merged` (cluster absorbed by another), `abandoned` (no residents left). Do not emit `abandoned` for anything else.

@@ -36,6 +36,7 @@ export function generateWorld(cfg: SimConfig): World {
       const cont = fbm(seed + 7919, x / 120, y / 120, 2);
       let e = base * 0.72 + cont * 0.42 - 0.07 + cfg.landBias;
       e -= 0.6 * edge * edge * edge + 0.12 * edge;
+      if (cfg.continents === 2) e -= 0.7 * Math.max(0, 1 - Math.abs(nx + (fbm(seed + 333, y / 40, 0.5, 2) - 0.5) * 0.25) / 0.17);
       elev[y * w + x] = e;
     }
   }
@@ -173,7 +174,7 @@ export function classifyTile(world: World, cfg: SimConfig, i: number, isOcean: b
   world.biome[i] = b;
   const fert = Math.min(1, Math.max(0.05, 0.25 + m * 0.9));
   world.fert[i] = fert;
-  world.foodCap[i] = FOOD_CAP[b] * fert;
+  world.foodCap[i] = FOOD_CAP[b] * fert * (i % world.w >= world.w / 2 ? cfg.eastFertility : 1);
   world.woodCap[i] = WOOD_CAP[b] * (0.5 + 0.5 * fert);
   if (fill) {
     world.food[i] = world.foodCap[i] * 0.8;

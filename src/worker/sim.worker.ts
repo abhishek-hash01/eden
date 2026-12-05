@@ -3,7 +3,7 @@
 import { Simulation } from '../sim/sim';
 import { ticksPerYear } from '../sim/core/config';
 import { seasonOf } from '../sim/systems/vegetation';
-import { AGENT_STRIDE, FrameMsg, LayersMsg, StructView, ToWorker, WorldMsg } from './protocol';
+import { AGENT_STRIDE, FrameMsg, LayersMsg, SavedMsg, StructView, ToWorker, WorldMsg } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -20,6 +20,9 @@ let tickWindow = 0;
 let windowStart = performance.now();
 let measuredTps = 0;
 let forceFrame = false;
+let fresh = false;
+let lastInspect = 0;
+let inspectDirty = false;
 
 function postWorld() {
   if (!sim) return;
@@ -63,17 +66,21 @@ function postFrame() {
     t: 'frame', tick: s.tick, n, agents: buf,
     stats: {
       pop: s.agents.length, year: Math.floor(s.tick / ticksPerYear(cfg)), day: day % cfg.daysPerYear, season: seasonOf(cfg, s.tick),
-      tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths,
+      tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths, seed: cfg.seed,
     },
+    possessed: s.possessed,
+    fresh,
     events: evCursor < s.events.length ? s.events.slice(evCursor, evCursor + 400) : [],
   };
-  evCursor = Math.min(s.events.length, evCursor + 400);
+  if (evCursor > s.events.length) evCursor = s.events.length; // the log was trimmed
+  else evCursor = Math.min(s.events.length, evCursor + 400);
+  fresh = false;
   if (s.c.structVersion !== sentStruct) {
     sentStruct = s.c.structVersion;
     msg.structs = s.structures.map((st): StructView => ({ id: st.id, x: st.x, y: st.y, settlement: st.settlement, food: st.food }));
     msg.settlements = s.settlements.filter((v) => v.ended < 0);
   }
-  if (inspectId >= 0) msg.inspect = sim.inspect(inspectId);
+  if (inspectId >= 0 && (inspectDirty || now - lastInspect > 180)) { lastInspect = now; inspectDirty = false; sim.rebuildGrid(); msg.inspect = sim.inspect(inspectId); }
   ctx.postMessage(msg, [buf.buffer]);
 }
 
@@ -109,18 +116,30 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
     case 'init':
       sim = Simulation.create(m.cfg);
       evCursor = 0; sentWorld = -1; sentStruct = -1; lastLayers = 0; acc = 0;
-      forceFrame = true;
+      forceFrame = true; fresh = true;
+      break;
+    case 'load':
+      sim = new Simulation(m.state);
+      evCursor = 0; sentWorld = -1; sentStruct = -1; lastLayers = 0; acc = 0;
+      forceFrame = true; fresh = true;
+      break;
+    case 'save':
+      if (sim) {
+        const s = sim.s;
+        const msg: SavedMsg = { t: 'saved', id: m.id, name: m.name, seed: s.cfg.seed, year: Math.floor(s.tick / ticksPerYear(s.cfg)) + 1, pop: s.agents.length, state: s };
+        ctx.postMessage(msg); // structured clone copies the whole state
+      }
       break;
     case 'speed':
       tps = m.tps;
       acc = 0;
       break;
     case 'cmd':
-      if (sim) { sim.applyCommand(m.cmd); forceFrame = true; lastLayers = 0; }
+      if (sim) { sim.applyCommand(m.cmd); forceFrame = true; inspectDirty = true; if (m.cmd.type !== 'mortal') lastLayers = 0; }
       break;
     case 'inspect':
       inspectId = m.id;
-      forceFrame = true;
+      forceFrame = true; inspectDirty = true;
       break;
   }
 };

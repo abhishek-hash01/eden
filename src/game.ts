@@ -1,8 +1,11 @@
 // Glue between the simulation worker, the renderer and the UI. Holds no simulation logic.
+import type { SimConfig } from './sim/core/config';
 import type { SimEvent, Settlement } from './sim/core/state';
 import type { Command, InspectData } from './sim/sim';
+import type { MortalDo } from './sim/systems/mortal';
 import { Renderer } from './render/renderer';
 import type { FrameStats, FromWorker, ToWorker } from './worker/protocol';
+import { SaveMeta, decodeState, deleteSave, encodeState, getSave, listSaves, putSave } from './save';
 
 export type Tool = 'inspect' | 'spawn' | 'bless' | 'rain' | 'smite' | 'heal' | 'raise' | 'lower';
 
@@ -21,7 +24,38 @@ export const TOOLS: ToolDef[] = [
 export const SPEEDS = [0, 8, 32, 128, Infinity];
 export const SPEED_LABELS = ['❚❚', '1×', '4×', '16×', 'MAX'];
 
-export interface LogLine { t: number; text: string; kind: string; x?: number; y?: number; id?: number }
+export interface ChronLine { t: number; year: number; text: string; kind: string; routine: boolean; x?: number; y?: number; a?: number; b?: number }
+
+const ROUTINE = new Set(['birth', 'death', 'bond', 'hut', 'stillbirth']);
+
+/** Chronicle text. Every line is rendered from one real simulation event; nothing here is invented. */
+export function describe(e: SimEvent): string {
+  switch (e.type) {
+    case 'first':
+      return e.s === 'birth' ? `${e.an} is born: the first child of this world.` : e.s === 'death' ? `${e.an} is the first to die, of ${e.bn}, aged ${e.n}.`
+        : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : `${e.an} raises the first hut.`;
+    case 'founded': return `The settlement of ${e.s} is founded.`;
+    case 'abandoned': return `${e.s} lies abandoned. At its height ${e.n} lived there.`;
+    case 'merged': return `${e.s} and ${e.bn} have grown together. They are one settlement now, called ${e.bn}.`;
+    case 'grown': return `${e.s} now holds ${e.n} people.`;
+    case 'milestone': return `The world now holds ${e.n} people.`;
+    case 'famine': return `A year of hunger: ${e.n} starve.`;
+    case 'extinct': return 'The last human is dead. The world is silent.';
+    case 'record': return `${e.an} dies aged ${e.n}, older than anyone before.`;
+    case 'possess': return `A god walks the earth as ${e.an}.`;
+    case 'release': return `The god departs from ${e.an}.`;
+    case 'divine':
+      return e.s === 'spawn' ? `${e.n} people step out of nothing.` : e.s === 'smite' ? `Lightning from a clear sky${e.n ? ` kills ${e.n}` : ''}.`
+        : e.s === 'bless' ? 'The land is blessed and turns green.' : e.s === 'heal' ? `${e.n} are made whole by an unseen hand.` : e.s === 'rain' ? 'Rain falls out of season.'
+        : e.s === 'raise' ? 'The land itself rises.' : 'The land sinks beneath the water.';
+    case 'birth': return `${e.an} is born to ${e.bn}.`;
+    case 'death': return `${e.an} dies of ${e.s}, aged ${e.n}.`;
+    case 'bond': return `${e.an} and ${e.bn} become partners.`;
+    case 'hut': return `${e.an} builds a hut.`;
+    case 'stillbirth': return 'A starving mother loses her child.';
+  }
+  return '';
+}
 
 export class Game {
   renderer: Renderer;
@@ -35,9 +69,17 @@ export class Game {
   speed = 1;
   private prevSpeed = 1;
   selectedId = -1;
+  mortalId = -1;
   seed = 1;
-  log: LogLine[] = [];
+  scenario = 'eden';
+  chronicle: ChronLine[] = [];
+  routine: ChronLine[] = [];
+  ticker: ChronLine[] = [];
+  saves: SaveMeta[] = [];
+  notice = '';
+  private exportNext = false;
   private keys = new Set<string>();
+  private lastMove = 0;
   private drag: { x: number; y: number; moved: number; pan: boolean; paint: boolean; lastPaint: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -45,12 +87,13 @@ export class Game {
     this.worker = new Worker(new URL('./worker/sim.worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.onMessage(e.data);
     this.bindInput(canvas);
-    this.newWorld(Math.floor(Math.random() * 99999) + 1);
+    this.newWorld(Math.floor(Math.random() * 99999) + 1, {}, 'eden');
+    this.refreshSaves();
     let last = performance.now();
     const loop = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      this.keyPan(dt);
+      this.heldKeys(dt, now);
       this.renderer.draw(dt);
       requestAnimationFrame(loop);
     };
@@ -65,17 +108,58 @@ export class Game {
     for (const fn of this.listeners) fn();
   }
   private send(m: ToWorker) { this.worker.postMessage(m); }
+  private say(text: string) { this.notice = text; this.emit(true); setTimeout(() => { if (this.notice === text) { this.notice = ''; this.emit(true); } }, 3500); }
 
-  newWorld(seed: number) {
-    this.seed = seed;
-    this.log = [];
+  // ---------- worlds ----------
+  private reset() {
+    this.chronicle = []; this.routine = []; this.ticker = [];
+    this.mortalId = -1;
     this.select(-1);
     this.stats = null;
-    this.send({ t: 'init', cfg: { seed } });
+  }
+
+  newWorld(seed: number, cfg: Partial<SimConfig> = {}, scenario = 'custom') {
+    this.seed = seed;
+    this.scenario = scenario;
+    this.reset();
+    this.send({ t: 'init', cfg: { ...cfg, seed } });
     this.send({ t: 'speed', tps: SPEEDS[this.speed] });
     this.emit(true);
   }
 
+  async refreshSaves() {
+    try { this.saves = await listSaves(); } catch { this.saves = []; }
+    this.emit(true);
+  }
+
+  /** Save the present moment. Loading it later and playing on creates a branch of this timeline. */
+  save(name: string) { this.send({ t: 'save', id: `s${Date.now()}`, name }); }
+  exportFile() { this.exportNext = true; this.send({ t: 'save', id: 'export', name: 'export' }); }
+
+  async load(id: string) {
+    const rec = await getSave(id);
+    if (!rec) return;
+    this.reset();
+    this.seed = rec.seed;
+    this.send({ t: 'load', state: rec.state });
+    this.send({ t: 'speed', tps: SPEEDS[this.speed] });
+    this.say(`Returned to "${rec.name}".`);
+  }
+
+  async remove(id: string) { await deleteSave(id); this.refreshSaves(); }
+
+  async importFile(file: File) {
+    try {
+      const state = decodeState(await file.text());
+      this.reset();
+      this.seed = state.cfg.seed;
+      this.send({ t: 'load', state });
+      this.send({ t: 'speed', tps: SPEEDS[this.speed] });
+      this.say(`Loaded ${file.name}.`);
+    } catch { this.say('That file is not an EDEN world.'); }
+  }
+
+  // ---------- controls ----------
   setSpeed(i: number) {
     this.speed = Math.max(0, Math.min(SPEEDS.length - 1, i));
     if (this.speed > 0) this.prevSpeed = this.speed;
@@ -85,12 +169,14 @@ export class Game {
   togglePause() { this.setSpeed(this.speed === 0 ? this.prevSpeed : 0); }
 
   setTool(t: Tool) {
+    if (this.mortalId >= 0) return;
     this.tool = t;
     if (t === 'inspect') this.renderer.cursor = null;
     this.emit(true);
   }
 
   select(id: number, follow = false) {
+    if (this.mortalId >= 0 && id !== this.mortalId) return; // a mortal sees through one pair of eyes
     this.selectedId = id;
     this.renderer.selectedId = id;
     this.renderer.follow = follow && id >= 0;
@@ -104,40 +190,83 @@ export class Game {
 
   command(cmd: Command) { this.send({ t: 'cmd', cmd }); }
 
+  // ---------- Mortal Mode ----------
+  possess() {
+    const d = this.inspect;
+    if (!d || !d.alive || d.age < 2) return;
+    this.mortalId = d.id;
+    this.tool = 'inspect';
+    this.renderer.cursor = null;
+    this.command({ type: 'possess', id: d.id });
+    this.renderer.follow = true;
+    if (this.renderer.cam.zoom < 5) this.renderer.cam.zoom = 6;
+    if (this.speed !== 1) this.setSpeed(1);
+    this.emit(true);
+  }
+
+  release() {
+    if (this.mortalId < 0) return;
+    this.command({ type: 'release' });
+    this.mortalId = -1;
+    this.emit(true);
+  }
+
+  mortal(what: MortalDo, dx = 0, dy = 0) {
+    if (this.mortalId >= 0) this.command({ type: 'mortal', do: what, dx, dy });
+  }
+
+  // ---------- worker messages ----------
   private onMessage(m: FromWorker) {
     if (m.t === 'world') this.renderer.setWorld(m);
     else if (m.t === 'layers') this.renderer.setLayers(m);
+    else if (m.t === 'saved') this.onSaved(m);
     else {
+      if (m.fresh) { this.chronicle = []; this.routine = []; this.ticker = []; }
       this.renderer.setFrame(m);
       this.stats = m.stats;
+      this.seed = m.stats.seed;
       if (m.settlements) this.settlements = m.settlements;
-      if (m.inspect !== undefined) {
-        this.inspect = m.inspect;
-        if (m.inspect === null && this.selectedId >= 0) this.select(-1); // they died
+      if (m.inspect !== undefined) this.inspect = m.inspect;
+      if (this.mortalId >= 0 && m.possessed !== this.mortalId && !m.fresh && m.events.some((e) => e.type === 'death' && e.a === this.mortalId)) {
+        this.mortalId = -1;
+        this.say('Your mortal body has died. You return to the heavens.');
       }
-      for (const e of m.events) this.logEvent(e, m.stats.pop);
+      for (const e of m.events) this.logEvent(e, m.stats.pop, m.fresh || m.events.length > 60);
       this.emit();
     }
   }
 
-  private logEvent(e: SimEvent, pop: number) {
-    let text = '';
-    const mine = e.a === this.selectedId || e.b === this.selectedId;
-    switch (e.type) {
-      case 'founded': text = `The settlement of ${e.s} is founded.`; break;
-      case 'abandoned': text = `${e.s} lies abandoned. At its height ${e.n} lived there.`; break;
-      case 'divine':
-        text = e.s === 'spawn' ? `${e.n} people step out of nothing.` : e.s === 'smite' ? `Lightning from a clear sky${e.n ? ` kills ${e.n}` : ''}.`
-          : e.s === 'bless' ? 'The land is blessed.' : e.s === 'heal' ? `${e.n} are made whole.` : e.s === 'rain' ? 'Rain falls out of season.' : '';
-        break;
-      case 'birth': if (pop < 120 || mine) text = `${e.an} is born to ${e.bn}.`; break;
-      case 'death': if (pop < 120 || mine || e.s === 'divine wrath') text = `${e.an} dies of ${e.s}, aged ${e.n}.`; break;
-      case 'bond': if (pop < 120 || mine) text = `${e.an} and ${e.bn} become partners.`; break;
-      case 'hut': if (pop < 80 || mine) text = `${e.an} builds a hut.`; break;
+  private async onSaved(m: Extract<FromWorker, { t: 'saved' }>) {
+    if (this.exportNext) {
+      this.exportNext = false;
+      const blob = new Blob([encodeState(m.state)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `eden-seed${m.seed}-year${m.year}.eden.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      return;
     }
+    try {
+      await putSave({ id: m.id, name: m.name, seed: m.seed, year: m.year, pop: m.pop, savedAt: Date.now(), state: m.state });
+      this.say(`Saved "${m.name}".`);
+    } catch { this.say('Could not save: browser storage refused.'); }
+    this.refreshSaves();
+  }
+
+  private logEvent(e: SimEvent, pop: number, bulk: boolean) {
+    const text = describe(e);
     if (!text) return;
-    this.log.push({ t: e.t, text, kind: e.type, x: e.x, y: e.y, id: e.a });
-    if (this.log.length > 60) this.log.splice(0, this.log.length - 60);
+    const routine = ROUTINE.has(e.type);
+    const line: ChronLine = { t: e.t, year: Math.floor(e.t / 480) + 1, text, kind: e.type === 'first' ? 'founded' : e.type, routine, x: e.x, y: e.y, a: e.a, b: e.b };
+    if (routine) { this.routine.push(line); if (this.routine.length > 1500) this.routine.splice(0, 300); }
+    else { this.chronicle.push(line); if (this.chronicle.length > 4000) this.chronicle.splice(0, 500); }
+    if (bulk) return;
+    const mine = this.selectedId >= 0 && (e.a === this.selectedId || e.b === this.selectedId);
+    if (!routine || mine || pop < 100) {
+      this.ticker.push(line);
+      if (this.ticker.length > 7) this.ticker.shift();
+    }
   }
 
   // ---------- input ----------
@@ -182,30 +311,37 @@ export class Game {
       const dx = e.offsetX - d.x, dy = e.offsetY - d.y;
       d.moved += Math.abs(dx) + Math.abs(dy);
       d.x = e.offsetX; d.y = e.offsetY;
-      if (d.pan) { if (d.moved > 4) this.renderer.pan(dx, dy); }
+      if (d.pan) { if (d.moved > 4 && this.mortalId < 0) this.renderer.pan(dx, dy); }
       else if (d.paint && def.drag && performance.now() - d.lastPaint > 110) { d.lastPaint = performance.now(); this.applyTool(e.offsetX, e.offsetY); }
     });
-    const up = (e: PointerEvent) => {
+    canvas.addEventListener('pointerup', (e) => {
       const d = this.drag;
       this.drag = null;
-      if (!d || e.button !== 0 || this.tool !== 'inspect' || d.moved > 4) return;
+      if (!d || e.button !== 0 || this.tool !== 'inspect' || d.moved > 4 || this.mortalId >= 0) return;
       const dpr = window.devicePixelRatio || 1;
       const z = this.renderer.cam.zoom;
       const wx = (e.offsetX * dpr - canvas.width / 2) / z + this.renderer.cam.x;
       const wy = (e.offsetY * dpr - canvas.height / 2) / z + this.renderer.cam.y;
       this.select(this.renderer.pickAgent(wx / 8 - 0.5, wy / 8 - 0.2, Math.max(1.2, 14 / z)));
-    };
-    canvas.addEventListener('pointerup', up);
+    });
     canvas.addEventListener('pointerleave', () => { this.renderer.cursor = null; });
     window.addEventListener('resize', () => this.renderer.resize());
     window.addEventListener('keydown', (e) => {
-      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       const k = e.key.toLowerCase();
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       this.keys.add(k);
-      if (k === ' ') { e.preventDefault(); this.togglePause(); }
-      else if (k === 'escape') { if (this.tool !== 'inspect') this.setTool('inspect'); else this.select(-1); }
-      else if (k === '=' || k === '+') this.setSpeed(this.speed + 1);
-      else if (k === '-') this.setSpeed(this.speed - 1);
+      if (k === ' ') { e.preventDefault(); this.togglePause(); return; }
+      if (k === '=' || k === '+') { this.setSpeed(this.speed + 1); return; }
+      if (k === '-') { this.setSpeed(this.speed - 1); return; }
+      if (this.mortalId >= 0) {
+        const map: Record<string, MortalDo> = { e: 'gather', q: 'drink', r: 'rest', f: 'eat', t: 'talk', g: 'mate', b: 'build', x: 'store' };
+        if (k === 'escape') this.release();
+        else if (map[k] && !e.repeat) this.mortal(map[k]);
+        return;
+      }
+      if (k === 'escape') { if (this.tool !== 'inspect') this.setTool('inspect'); else this.select(-1); }
       else if (k === 'f') this.toggleFollow();
       else if (k >= '1' && k <= '8') this.setTool(TOOLS[Number(k) - 1].id);
     });
@@ -213,10 +349,14 @@ export class Game {
     window.addEventListener('blur', () => this.keys.clear());
   }
 
-  private keyPan(dt: number) {
+  private heldKeys(dt: number, now: number) {
     const k = this.keys;
     const dx = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
     const dy = (k.has('s') || k.has('arrowdown') ? 1 : 0) - (k.has('w') || k.has('arrowup') ? 1 : 0);
-    if (dx || dy) this.renderer.pan(-dx * 900 * dt, -dy * 900 * dt);
+    if (!dx && !dy) return;
+    if (this.mortalId >= 0) {
+      // One step per simulation tick at normal speed.
+      if (now - this.lastMove >= 125) { this.lastMove = now; this.mortal('move', dx, dy); }
+    } else this.renderer.pan(-dx * 900 * dt, -dy * 900 * dt);
   }
 }

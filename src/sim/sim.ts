@@ -6,7 +6,8 @@ import { personName } from './agents/names';
 import { decide } from './agents/brain';
 import { execute } from './agents/actions';
 import { daily, tickNeeds } from './agents/lifecycle';
-import { addRel, ageYears } from './agents/relations';
+import { addMem } from './agents/memory';
+import { addRel, ageYears, canConceive, cheb } from './agents/relations';
 import { Pathfinder } from './systems/pathfinding';
 import { seasonOf, stepVegetation } from './systems/vegetation';
 import { updateSettlements } from './systems/structures';
@@ -17,13 +18,14 @@ import { generateWorld } from './world/worldgen';
 export type { Command } from './systems/divine';
 
 const CELL = 8;
+const ROUTINE = new Set(['birth', 'death', 'bond', 'hut', 'stillbirth']);
 
 export interface SpawnOpts {
   x: number; y: number; sex: 0 | 1; genes: number[]; born: number;
   mother: number; father: number; gen: number; home: number;
 }
 
-export interface PersonRef { id: number; name: string; alive: boolean }
+export interface PersonRef { id: number; name: string; alive: boolean; sex: 0 | 1; by: number; dy: number; cause: string }
 
 export interface InspectData {
   id: number;
@@ -33,6 +35,7 @@ export interface InspectData {
   age: number;
   cause: string;
   gen: number;
+  bornYear: number;
   x: number;
   y: number;
   biome: string;
@@ -49,11 +52,15 @@ export interface InspectData {
   mother: PersonRef | null;
   father: PersonRef | null;
   children: PersonRef[];
-  friends: { ref: PersonRef; a: number }[];
+  relations: { ref: PersonRef; a: number; kind: string }[];
+  memories: { year: number; k: string; s: string; who: string }[];
+  family: { grandparents: PersonRef[]; siblings: PersonRef[]; grandchildren: PersonRef[]; lineage: PersonRef[]; descendants: number; living: number };
   home: { id: number; food: number; settlement: string } | null;
   skillForage: number;
   skillBuild: number;
   controlled: boolean;
+  /** What the person could do right where they stand (drives the Mortal Mode action bar). */
+  ctx: { canDrink: boolean; tileFood: number; tileWood: number; near: string; partnerNear: boolean; canMate: boolean; canBuild: boolean; atHome: boolean; woodCost: number };
 }
 
 export class Simulation {
@@ -93,7 +100,11 @@ export class Simulation {
       settlements: [],
       events: [],
       history: [],
-      c: { nextAgent: 1, nextStruct: 1, nextSettlement: 1, births: 0, deaths: 0, starved: 0, thirst: 0, oldAge: 0, exposure: 0, other: 0, structVersion: 1 },
+      c: {
+        nextAgent: 1, nextStruct: 1, nextSettlement: 1, births: 0, deaths: 0, starved: 0, thirst: 0, oldAge: 0, exposure: 0, other: 0,
+        structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0,
+      },
+      possessed: -1,
     };
     const sim = new Simulation(state);
     sim.seedPopulation();
@@ -135,8 +146,15 @@ export class Simulation {
     return this.byId.get(a.mother) ?? this.byId.get(a.father);
   }
 
+  /** Record something that happened. The first birth, death, bond and hut in a world are marked as such. */
   ev(e: SimEvent) {
-    this.s.events.push(e);
+    const s = this.s;
+    const bit = e.type === 'birth' ? 1 : e.type === 'death' ? 2 : e.type === 'bond' ? 4 : e.type === 'hut' ? 8 : 0;
+    if (bit && !(s.c.firsts & bit)) {
+      s.c.firsts |= bit;
+      s.events.push({ ...e, type: 'first', s: e.type, n: e.type === 'death' ? e.n : undefined, bn: e.type === 'death' ? e.s : e.bn });
+    }
+    s.events.push(e);
   }
 
   // ---------- population ----------
@@ -151,7 +169,7 @@ export class Simulation {
       home: o.home, partner: -1, mother: o.mother, father: o.father, children: [],
       dueTick: -1, pregFather: -1, lastBirth: -1e9,
       act: Act.Idle, tx: o.x, ty: o.y, targetId: -1, path: [], work: 0, moveCd: 0, nextThink: s.tick + 1 + (id % 8),
-      forageFail: 0, memFood: [], rel: [], scores, controlled: false, skillForage: 0, skillBuild: 0,
+      forageFail: 0, memFood: [], rel: [], mem: [], scores, controlled: false, skillForage: 0, skillBuild: 0,
     };
     s.agents.push(a);
     this.byId.set(id, a);
@@ -166,10 +184,22 @@ export class Simulation {
     a.alive = false;
     this.anyDead = true;
     this.byId.delete(a.id);
+    if (s.possessed === a.id) s.possessed = -1;
     const p = s.people.get(a.id)!;
     p.died = s.tick;
     p.cause = cause;
-    if (a.partner >= 0) { const q = this.byId.get(a.partner); if (q) q.partner = -1; }
+    const age = Math.floor(ageYears(s.cfg, a, s.tick));
+    // Those closest to the dead remember it, and feel the absence.
+    const grieve = (id: number, what: string) => {
+      const q = this.byId.get(id);
+      if (!q) return;
+      addMem(q, { t: s.tick, k: 'lost', id: a.id, s: what });
+      q.social = Math.min(q.social, 0.15);
+    };
+    if (a.partner >= 0) { const q = this.byId.get(a.partner); if (q) q.partner = -1; grieve(a.partner, 'partner'); }
+    grieve(a.mother, 'child');
+    grieve(a.father, 'child');
+    for (const c of a.children) grieve(c, a.sex === 0 ? 'mother' : 'father');
     if (a.home >= 0) {
       const h = this.structById.get(a.home);
       if (h) { const k = h.owners.indexOf(a.id); if (k >= 0) h.owners.splice(k, 1); }
@@ -180,7 +210,11 @@ export class Simulation {
     else if (cause === 'old age') s.c.oldAge++;
     else if (cause === 'exposure') s.c.exposure++;
     else s.c.other++;
-    this.ev({ t: s.tick, type: 'death', a: a.id, an: a.name, s: cause, n: Math.floor(ageYears(s.cfg, a, s.tick)), x: a.x, y: a.y });
+    this.ev({ t: s.tick, type: 'death', a: a.id, an: a.name, s: cause, n: age, x: a.x, y: a.y });
+    if (cause === 'old age' && age > s.c.oldestAge) {
+      if (s.c.oldestAge >= 60) this.ev({ t: s.tick, type: 'record', a: a.id, an: a.name, n: age, x: a.x, y: a.y });
+      s.c.oldestAge = age;
+    }
   }
 
   compact() {
@@ -206,11 +240,18 @@ export class Simulation {
     }
     cands.sort((a, b) => b.v - a.v || a.j - b.j);
     const sites: number[] = [];
-    for (let sep = 34; sep >= 0 && sites.length < cfg.initialGroups; sep -= 17) {
-      for (const c of cands) {
-        if (sites.length >= cfg.initialGroups) break;
-        const x = c.j % w, y = (c.j / w) | 0;
-        if (sites.every((o) => Math.max(Math.abs((o % w) - x), Math.abs(((o / w) | 0) - y)) >= sep) && sites.indexOf(c.j) < 0) sites.push(c.j);
+    // With two continents, each founding group starts on its own landmass (and its own side of the map).
+    const twoLands = cfg.continents === 2;
+    const apart = twoLands || cfg.eastFertility !== 1;
+    for (let pass = 0; pass < 2 && sites.length < cfg.initialGroups; pass++) {
+      for (let sep = 34; sep >= 0 && sites.length < cfg.initialGroups; sep -= 17) {
+        for (const c of cands) {
+          if (sites.length >= cfg.initialGroups) break;
+          const x = c.j % w, y = (c.j / w) | 0;
+          if (sites.indexOf(c.j) >= 0) continue;
+          if (apart && pass === 0 && sites.some((o) => (twoLands && world.landId[o] === world.landId[c.j]) || (o % w < w / 2) === (x < w / 2))) continue;
+          if (sites.every((o) => Math.max(Math.abs((o % w) - x), Math.abs(((o / w) | 0) - y)) >= sep)) sites.push(c.j);
+        }
       }
     }
     if (sites.length === 0) return;
@@ -252,8 +293,8 @@ export class Simulation {
       if (!tickNeeds(this, a, season)) continue;
       if ((tick + a.id) % tpd === 0 && !daily(this, a)) continue;
       if (tick - a.born < infantTicks) continue; // infants are carried
-      if (a.controlled) continue;
-      if (tick >= a.nextThink) decide(this, a);
+      // A possessed person takes decisions from the player, but acts through the same executor.
+      if (!a.controlled && tick >= a.nextThink) decide(this, a);
       execute(this, a);
     }
     this.compact();
@@ -271,15 +312,27 @@ export class Simulation {
       for (let g = 0; g < GENE_COUNT; g++) mean[g] += a.genes[g];
       ageSum += ageYears(s.cfg, a, s.tick);
     }
-    const n = Math.max(1, s.agents.length);
+    const pop = s.agents.length;
+    const n = Math.max(1, pop);
     for (let g = 0; g < GENE_COUNT; g++) mean[g] /= n;
     const ys: YearStats = {
-      year: Math.floor(s.tick / ticksPerYear(s.cfg)), pop: s.agents.length, births: c.births, deaths: c.deaths,
+      year: Math.floor(s.tick / ticksPerYear(s.cfg)), pop, births: c.births, deaths: c.deaths,
       starved: c.starved, thirst: c.thirst, oldAge: c.oldAge, exposure: c.exposure, other: c.other,
       huts: s.structures.length, settlements: s.settlements.filter((v) => v.ended < 0).length, meanGenes: mean, meanAge: ageSum / n,
     };
     s.history.push(ys);
+    // Chronicle entries derived from the year's real numbers.
+    for (const mark of [100, 250, 500, 1000, 2000, 4000]) {
+      if (pop >= mark && c.popRecord < mark) { c.popRecord = mark; this.ev({ t: s.tick, type: 'milestone', n: mark }); }
+    }
+    if (c.starved >= Math.max(8, pop * 0.06)) this.ev({ t: s.tick, type: 'famine', n: c.starved });
+    if (pop === 0 && c.deaths > 0) this.ev({ t: s.tick, type: 'extinct' });
     c.births = c.deaths = c.starved = c.thirst = c.oldAge = c.exposure = c.other = 0;
+    // Keep the event log bounded: old routine events go first.
+    if (s.events.length > 40000) {
+      const cut = s.events.length - 20000;
+      s.events = s.events.filter((e, i) => i >= cut || !ROUTINE.has(e.type));
+    }
   }
 
   applyCommand(cmd: Command) {
@@ -287,34 +340,106 @@ export class Simulation {
   }
 
   // ---------- views ----------
+  private year(t: number) {
+    return Math.floor(t / ticksPerYear(this.s.cfg)) + 1;
+  }
+
   private ref(id: number): PersonRef | null {
     const p = this.s.people.get(id);
-    return p ? { id, name: p.name, alive: p.died < 0 } : null;
+    return p ? { id, name: p.name, alive: p.died < 0, sex: p.sex, by: this.year(p.born), dy: p.died < 0 ? -1 : this.year(p.died), cause: p.cause } : null;
+  }
+
+  private refs(ids: number[]): PersonRef[] {
+    const out: PersonRef[] = [];
+    for (const id of ids) { const r = this.ref(id); if (r) out.push(r); }
+    return out;
+  }
+
+  private family(p: Person): InspectData['family'] {
+    const people = this.s.people;
+    const mo = people.get(p.mother), fa = people.get(p.father);
+    const grand: number[] = [];
+    for (const par of [mo, fa]) if (par) { if (par.mother >= 0) grand.push(par.mother); if (par.father >= 0) grand.push(par.father); }
+    const sib = new Set<number>();
+    for (const par of [mo, fa]) if (par) for (const c of par.children) if (c !== p.id) sib.add(c);
+    const grandchildren: number[] = [];
+    for (const c of p.children) { const cp = people.get(c); if (cp) grandchildren.push(...cp.children); }
+    const lineage: number[] = [];
+    for (let cur = p.mother, k = 0; cur >= 0 && k < 80; k++) { lineage.push(cur); cur = people.get(cur)?.mother ?? -1; }
+    let descendants = 0, living = 0;
+    const stack = p.children.slice();
+    const seen = new Set<number>();
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const d = people.get(id);
+      if (!d) continue;
+      descendants++;
+      if (d.died < 0) living++;
+      for (const c of d.children) stack.push(c);
+    }
+    return { grandparents: this.refs(grand), siblings: this.refs([...sib]), grandchildren: this.refs(grandchildren.slice(0, 40)), lineage: this.refs(lineage), descendants, living };
   }
 
   inspect(id: number): InspectData | null {
     const s = this.s;
-    const a = this.byId.get(id);
-    if (!a) return null;
+    const p = s.people.get(id);
+    if (!p) return null;
     const cfg = s.cfg;
+    const a = this.byId.get(id);
+    const base = {
+      id, name: p.name, sex: p.sex, gen: p.gen, bornYear: this.year(p.born), genes: p.genes.slice(),
+      lifespan: lifespanYears(cfg, p.genes), maturity: maturityYears(cfg, p.genes),
+      mother: this.ref(p.mother), father: this.ref(p.father), children: this.refs(p.children), family: this.family(p),
+    };
+    if (!a) {
+      return {
+        ...base, alive: false, age: (p.died - p.born) / ticksPerYear(cfg), cause: p.cause, x: -1, y: -1, biome: '',
+        full: 0, water: 0, energy: 0, health: 0, social: 0, invFood: 0, invWood: 0, act: 0, actName: '', scores: [],
+        pregnantDays: -1, partner: null, relations: [], memories: [], home: null, skillForage: 0, skillBuild: 0, controlled: false,
+        ctx: { canDrink: false, tileFood: 0, tileWood: 0, near: '', partnerNear: false, canMate: false, canBuild: false, atHome: false, woodCost: cfg.hutWoodCost },
+      };
+    }
     const world = s.world;
+    const here = a.y * world.w + a.x;
     const home = a.home >= 0 ? this.structById.get(a.home) : undefined;
     const set = home && home.settlement >= 0 ? s.settlements.find((v) => v.id === home.settlement) : undefined;
-    const friends = a.rel.slice().sort((x, y) => y.a - x.a).slice(0, 6)
-      .map((r) => ({ ref: this.ref(r.id), a: r.a })).filter((r) => r.ref !== null) as { ref: PersonRef; a: number }[];
+    const relations: InspectData['relations'] = [];
+    for (const r of a.rel.slice().sort((x, y) => Math.abs(y.a) - Math.abs(x.a)).slice(0, 10)) {
+      const ref = this.ref(r.id);
+      if (!ref) continue;
+      const o = s.people.get(r.id)!;
+      const kind = r.id === a.partner ? 'partner' : r.id === a.mother ? 'mother' : r.id === a.father ? 'father' : a.children.indexOf(r.id) >= 0 ? 'child'
+        : (a.mother >= 0 && o.mother === a.mother) || (a.father >= 0 && o.father === a.father) ? 'sibling' : r.a >= 0.4 ? 'friend' : r.a <= -0.15 ? 'rival' : 'acquaintance';
+      relations.push({ ref, a: r.a, kind });
+    }
+    const memories = a.mem.map((m) => ({ year: this.year(m.t), k: m.k, s: m.s ?? '', who: m.id !== undefined ? s.people.get(m.id)?.name ?? '' : '' })).reverse();
+    let near = '';
+    let nd = 99;
+    this.near(a.x, a.y, 2, (b) => {
+      if (b === a || ageYears(cfg, b, s.tick) < cfg.infantYears) return;
+      const d = cheb(a.x, a.y, b.x, b.y);
+      if (d < nd) { nd = d; near = b.name; }
+    });
+    const partner = this.byId.get(a.partner);
+    const partnerNear = partner !== undefined && cheb(a.x, a.y, partner.x, partner.y) <= 2;
+    const b = world.biome[here];
+    const buildable = (b === Biome.Grass || b === Biome.Forest || b === Biome.Dry || b === Biome.Sand || b === Biome.Tundra) && world.struct[here] === -1;
     return {
-      id, name: a.name, sex: a.sex, alive: true, age: ageYears(cfg, a, s.tick), cause: '', gen: a.gen, x: a.x, y: a.y,
-      biome: BIOME_NAMES[world.biome[a.y * world.w + a.x]],
+      ...base, alive: true, age: ageYears(cfg, a, s.tick), cause: '', x: a.x, y: a.y, biome: BIOME_NAMES[b],
       full: a.full, water: a.water, energy: a.energy, health: a.health, social: a.social,
-      invFood: a.invFood, invWood: a.invWood, act: a.act, actName: ACT_NAMES[a.act], scores: a.scores.slice(), genes: a.genes.slice(),
-      lifespan: lifespanYears(cfg, a.genes), maturity: maturityYears(cfg, a.genes),
+      invFood: a.invFood, invWood: a.invWood, act: a.act, actName: a.controlled && a.act === Act.Idle ? 'Awaiting your will' : ACT_NAMES[a.act], scores: a.scores.slice(),
       pregnantDays: a.dueTick >= 0 ? Math.max(0, Math.ceil((a.dueTick - s.tick) / cfg.ticksPerDay)) : -1,
       partner: a.partner >= 0 ? this.ref(a.partner) : null,
-      mother: this.ref(a.mother), father: this.ref(a.father),
-      children: a.children.map((c) => this.ref(c)).filter((c) => c !== null) as PersonRef[],
-      friends,
+      relations, memories,
       home: home ? { id: home.id, food: home.food, settlement: set ? set.name : '' } : null,
       skillForage: a.skillForage, skillBuild: a.skillBuild, controlled: a.controlled,
+      ctx: {
+        canDrink: world.waterDist[here] === 0, tileFood: world.food[here], tileWood: world.wood[here], near, partnerNear,
+        canMate: partnerNear && canConceive(cfg, a, partner!, s.tick), canBuild: buildable && a.invWood >= cfg.hutWoodCost,
+        atHome: a.home >= 0 && world.struct[here] === a.home, woodCost: cfg.hutWoodCost,
+      },
     };
   }
 

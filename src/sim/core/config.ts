@@ -13,6 +13,8 @@ export interface SimConfig {
   riverSources: number;
   landBias: number; // added to elevation before shaping (changes continent shapes)
   landFraction: number; // share of the map above sea level
+  continents: number; // 1, or 2 = two landmasses split by an ocean channel, one founding group on each
+  eastFertility: number; // food capacity multiplier for the eastern half (rich vs poor scenarios)
 
   // vegetation
   foodRegrow: number; // fraction of cap regrown per day at growth = 1
@@ -55,6 +57,7 @@ export interface SimConfig {
   hutStore: number;
   hutBuildTicks: number;
   settlementMinHuts: number;
+  settlementMinPop: number; // residents needed before a hut cluster counts as founded
   settlementLinkDist: number;
 }
 
@@ -70,6 +73,8 @@ export const DEFAULT_CONFIG: SimConfig = {
   riverSources: 60,
   landBias: 0,
   landFraction: 0.4,
+  continents: 1,
+  eastFertility: 1,
 
   foodRegrow: 0.11,
   woodRegrow: 0.004,
@@ -106,6 +111,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   hutStore: 40,
   hutBuildTicks: 8,
   settlementMinHuts: 3,
+  settlementMinPop: 6,
   settlementLinkDist: 6,
 };
 

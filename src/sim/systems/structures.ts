@@ -1,9 +1,10 @@
 import { ticksPerYear } from '../core/config';
-import type { Agent, Structure } from '../core/state';
+import type { Agent, Settlement, Structure } from '../core/state';
 import { rnd } from '../core/rng';
 import { Biome, FOOD_CAP, WOOD_CAP } from '../world/world';
 import type { Simulation } from '../sim';
 import { placeName } from '../agents/names';
+import { addMem } from '../agents/memory';
 import { cheb, isAdult } from '../agents/relations';
 
 const BUILDABLE = (b: number) => b === Biome.Grass || b === Biome.Forest || b === Biome.Dry || b === Biome.Sand || b === Biome.Tundra;
@@ -68,6 +69,7 @@ export function buildHut(sim: Simulation, a: Agent, tile: number) {
     if (c && !isAdult(s.cfg, c, s.tick)) c.home = hut.id;
   }
   s.c.structVersion++;
+  addMem(a, { t: s.tick, k: 'hut' });
   sim.ev({ t: s.tick, type: 'hut', a: a.id, an: a.name, x: hut.x, y: hut.y });
 }
 
@@ -100,7 +102,7 @@ export function removeStructure(sim: Simulation, st: Structure) {
   const world = s.world;
   const tile = st.y * world.w + st.x;
   world.struct[tile] = -1;
-  world.foodCap[tile] = FOOD_CAP[world.biome[tile]] * world.fert[tile];
+  world.foodCap[tile] = FOOD_CAP[world.biome[tile]] * world.fert[tile] * (st.x >= world.w / 2 ? s.cfg.eastFertility : 1);
   world.woodCap[tile] = WOOD_CAP[world.biome[tile]] * (0.5 + 0.5 * world.fert[tile]);
   const k = s.structures.indexOf(st);
   if (k >= 0) s.structures.splice(k, 1);
@@ -167,20 +169,27 @@ export function updateSettlements(sim: Simulation) {
     if (!c) { c = []; clusters.set(r, c); }
     c.push(huts[i]);
   }
-  const groups = [...clusters.values()].filter((c) => c.length >= cfg.settlementMinHuts).sort((a, b) => b.length - a.length || a[0].id - b[0].id);
+  const groups = [...clusters.values()].sort((a, b) => b.length - a.length || a[0].id - b[0].id);
+  // A settlement is founded at settlementMinHuts huts housing settlementMinPop people, and then keeps its identity while anyone
+  // still lives in what is left of it, so the record does not flicker around the threshold.
+  const prev = new Map<number, number>();
+  for (const st of huts) { prev.set(st.id, st.settlement); st.settlement = -1; }
+  const live = new Map<number, Settlement>();
+  for (const set of s.settlements) if (set.ended < 0) live.set(set.id, set);
   const claimed = new Set<number>();
   const before = s.settlements.length;
-  for (const st of huts) if (!groups.some((gr) => gr.includes(st))) st.settlement = -1;
   for (const gr of groups) {
-    const tally = new Map<number, number>();
-    for (const st of gr) if (st.settlement >= 0) tally.set(st.settlement, (tally.get(st.settlement) ?? 0) + 1);
-    let id = -1;
-    let bestN = 0;
-    for (const [sid, cnt] of tally) if (!claimed.has(sid) && cnt > bestN) { bestN = cnt; id = sid; }
     let cx = 0, cy = 0, pop = 0;
     for (const st of gr) { cx += st.x; cy += st.y; pop += residents.get(st.id)?.length ?? 0; }
+    if (pop === 0) continue;
+    const tally = new Map<number, number>();
+    for (const st of gr) { const sid = prev.get(st.id)!; if (sid >= 0) tally.set(sid, (tally.get(sid) ?? 0) + 1); }
+    let id = -1;
+    let bestN = 0;
+    for (const [sid, cnt] of tally) if (!claimed.has(sid) && live.has(sid) && (cnt > bestN || (cnt === bestN && sid < id))) { bestN = cnt; id = sid; }
+    if (id < 0 && (gr.length < cfg.settlementMinHuts || pop < cfg.settlementMinPop)) continue;
     cx = Math.round(cx / gr.length); cy = Math.round(cy / gr.length);
-    let set = id >= 0 ? s.settlements.find((v) => v.id === id) : undefined;
+    let set = id >= 0 ? live.get(id) : undefined;
     if (!set) {
       set = { id: s.c.nextSettlement++, name: placeName(s.rng), founded: tick, x: cx, y: cy, huts: 0, pop: 0, peak: 0, ended: -1 };
       s.settlements.push(set);
@@ -188,16 +197,24 @@ export function updateSettlements(sim: Simulation) {
     }
     claimed.add(set.id);
     set.x = cx; set.y = cy; set.huts = gr.length; set.pop = pop;
+    for (const mark of [25, 50, 100, 200]) if (set.peak < mark && pop >= mark) sim.ev({ t: tick, type: 'grown', b: set.id, x: cx, y: cy, s: set.name, n: mark });
     if (pop > set.peak) set.peak = pop;
     for (const st of gr) st.settlement = set.id;
   }
   let changed = s.settlements.length !== before;
   for (const set of s.settlements) {
-    if (set.ended < 0 && !claimed.has(set.id)) {
-      set.ended = tick; set.huts = 0; set.pop = 0;
-      changed = true;
-      sim.ev({ t: tick, type: 'abandoned', b: set.id, x: set.x, y: set.y, s: set.name, n: set.peak });
-    }
+    if (set.ended >= 0 || claimed.has(set.id)) continue;
+    // Where did its huts go? If they now stand inside another settlement, it was absorbed, not abandoned.
+    const into = new Map<number, number>();
+    for (const st of huts) if (prev.get(st.id) === set.id && st.settlement >= 0) into.set(st.settlement, (into.get(st.settlement) ?? 0) + 1);
+    let host = -1;
+    let hostN = 0;
+    for (const [sid, cnt] of into) if (cnt > hostN || (cnt === hostN && sid < host)) { hostN = cnt; host = sid; }
+    const hostSet = host >= 0 ? s.settlements.find((v) => v.id === host) : undefined;
+    set.ended = tick; set.huts = 0; set.pop = 0;
+    changed = true;
+    if (hostSet) sim.ev({ t: tick, type: 'merged', b: hostSet.id, x: hostSet.x, y: hostSet.y, s: set.name, bn: hostSet.name, n: set.peak });
+    else sim.ev({ t: tick, type: 'abandoned', b: set.id, x: set.x, y: set.y, s: set.name, n: set.peak });
   }
   if (changed) s.c.structVersion++;
 }

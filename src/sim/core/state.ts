@@ -23,6 +23,7 @@ export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eat
 export const ACT_COUNT = 15;
 
 export interface Relation { id: number; a: number } // affinity -1..1
+export interface Memory { t: number; k: string; id?: number; s?: string }
 
 export interface Agent {
   id: number;
@@ -62,6 +63,7 @@ export interface Agent {
   forageFail: number;
   memFood: number[]; // remembered good foraging tiles
   rel: Relation[];
+  mem: Memory[]; // things that happened to this person
   scores: number[]; // last decision utilities, indexed by Act (for inspection)
   controlled: boolean; // possessed by the player
   skillForage: number;
@@ -148,6 +150,9 @@ export interface Counters {
   exposure: number;
   other: number;
   structVersion: number;
+  popRecord: number; // highest population milestone announced
+  oldestAge: number; // oldest age anyone has died at
+  firsts: number; // bitmask of first-ever events already recorded
 }
 
 export interface SimState {
@@ -162,4 +167,5 @@ export interface SimState {
   events: SimEvent[];
   history: YearStats[];
   c: Counters;
+  possessed: number; // id of the person the player inhabits, -1 if none
 }

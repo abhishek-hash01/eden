@@ -5,6 +5,7 @@ import { seasonOf, seasonalTemp } from '../systems/vegetation';
 import { leaveHome } from '../systems/structures';
 import { G, coldResist, inherit, lifespanYears, metabolism } from './genome';
 import { ageYears, cheb } from './relations';
+import { addMem } from './memory';
 
 /** Per-tick physiology. Returns false if the agent died. */
 export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
@@ -32,7 +33,9 @@ export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
   const asleep = a.act === Act.Sleep && a.path.length === 0;
   const child = age < cfg.childYears;
   const m = metabolism(a.genes) * (child ? 0.6 : 1) * (asleep ? 0.6 : 1) * (a.dueTick >= 0 ? 1.25 : 1);
+  const wasFed = a.full > 0;
   a.full -= cfg.hungerRate * m;
+  if (wasFed && a.full <= 0) addMem(a, { t: s.tick, k: 'hunger' });
   a.water -= cfg.thirstRate * (asleep ? 0.6 : 1);
   if (!asleep) a.energy -= cfg.energyRate * (0.85 + 0.3 * a.genes[G.Speed]);
   a.social -= 1 / 160;
@@ -97,15 +100,17 @@ function giveBirth(sim: Simulation, m: Agent) {
     return;
   }
   const genes = inherit(s.rng, m.genes, fatherRec.genes, s.cfg.mutationSd);
+  const father = sim.byId.get(fatherRec.id);
   const child = sim.spawnAgent({
     x: m.x, y: m.y, sex: rnd(s.rng) < 0.5 ? 0 : 1, genes, born: s.tick,
     mother: m.id, father: fatherRec.id, gen: Math.max(m.gen, fatherRec.gen) + 1, home: m.home,
   });
   child.full = 0.7;
   m.children.push(child.id);
+  addMem(m, { t: s.tick, k: 'child', id: child.id });
+  if (father) addMem(father, { t: s.tick, k: 'child', id: child.id });
   s.people.get(m.id)!.children.push(child.id);
   fatherRec.children.push(child.id);
-  const father = sim.byId.get(fatherRec.id);
   if (father) father.children.push(child.id);
   m.full = Math.max(0, m.full - 0.08);
   s.c.births++;

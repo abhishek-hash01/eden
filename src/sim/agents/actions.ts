@@ -5,6 +5,7 @@ import type { Simulation } from '../sim';
 import { G, carryOf, conceiveChance, extraStepChance, harvestRate } from './genome';
 import { addRel, ageYears, canConceive, cheb, closeKin, eligible, getRel } from './relations';
 import { buildHut, joinHome } from '../systems/structures';
+import { addMem } from './memory';
 
 function done(sim: Simulation, a: Agent) {
   a.act = Act.Idle;
@@ -71,6 +72,8 @@ export function interact(sim: Simulation, a: Agent, b: Agent) {
     a.partner = b.id;
     b.partner = a.id;
     joinHome(sim, a, b);
+    addMem(a, { t: s.tick, k: 'bond', id: b.id });
+    addMem(b, { t: s.tick, k: 'bond', id: a.id });
     sim.ev({ t: s.tick, type: 'bond', a: a.id, an: a.name, b: b.id, bn: b.name, x: a.x, y: a.y });
   }
 }
@@ -117,6 +120,14 @@ export function execute(sim: Simulation, a: Agent) {
         if (world.foodCap[here] >= 1.5) remember(a, here);
       }
       if (a.full < 0.5) eatFromInventory(sim, a);
+      // Scarcity breeds resentment: people who strip the same patch bare think less of each other.
+      if (amt > 0 && world.food[here] < 0.2 && world.foodCap[here] >= 1) {
+        sim.near(a.x, a.y, 1, (b) => {
+          if (b === a || b.act !== Act.Forage || closeKin(a, b) || b.id === a.partner) return;
+          addRel(a, b.id, -0.05);
+          addRel(b, a.id, -0.05);
+        });
+      }
       if (amt <= 0 || world.food[here] < 0.2 || a.invFood >= carry - 0.01) done(sim, a);
       break;
     }
@@ -165,7 +176,7 @@ export function execute(sim: Simulation, a: Agent) {
     }
     case Act.Build: {
       if (!arrive(sim, a, 0)) break;
-      if (world.struct[here] !== -1) { done(sim, a); break; } // someone got here first
+      if (world.struct[here] !== -1 || a.invWood < cfg.hutWoodCost - 0.001) { done(sim, a); break; } // someone got here first, or not enough wood
       a.work++;
       if (a.work >= cfg.hutBuildTicks * (1.3 - 0.6 * a.skillBuild)) {
         buildHut(sim, a, here);
@@ -217,7 +228,7 @@ export function execute(sim: Simulation, a: Agent) {
       break;
     }
     case Act.Migrate:
-      if (arrive(sim, a, 1)) { a.forageFail = 0; done(sim, a); }
+      if (arrive(sim, a, 1)) { a.forageFail = 0; addMem(a, { t: s.tick, k: 'moved' }); done(sim, a); }
       break;
     case Act.Wander:
       if (arrive(sim, a, 0)) done(sim, a);
