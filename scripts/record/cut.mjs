@@ -57,6 +57,7 @@ const recInput = (a, b, speed) => [...(speed >= 30 ? ['-skip_frame', 'nokey'] : 
 /** The recording as it was, with the list of other sessions at the left covered by a panel that carries the clock and a caption. */
 function recY(a, b, speed, cap, { chrome = false } = {}) {
   for (const [x, y] of stretches(a, b)) {
+    if ((y - x) / speed < 0.6) continue; // too short to see
     let f;
     if (chrome) {
       // The game filled a browser window here: its toolbar is cut off and the picture set between two bands.
@@ -75,9 +76,10 @@ function recY(a, b, speed, cap, { chrome = false } = {}) {
     piece('y', `build ${hms(x)}–${hms(y)} ${rateLabel(speed)} | ${cap}`, (y - x) / speed, recInput(x, y, speed), f);
   }
 }
-function demoY(name, a, b, speed, label) {
-  piece('y', `game ${name} ${a}–${b}s ${rateLabel(speed)} | ${label}`, (b - a) / speed, ['-ss', String(a), '-t', String(b - a), '-i', `video/raw/L_${name}.mp4`],
-    `[0:v]setpts=(PTS-STARTPTS)/${speed},fps=30,scale=1920:1080:flags=lanczos,setsar=1[v]`);
+/** A scene of the filmed game; `hold` keeps its last picture on screen that many seconds longer, to be read. */
+function demoY(name, a, b, speed, label, hold = 0) {
+  piece('y', `game ${name} ${a}–${b}s ${rateLabel(speed)}${hold ? `, last picture held ${hold} s` : ''} | ${label}`, (b - a) / speed + hold, ['-ss', String(a), '-t', String(b - a), '-i', `video/raw/L_${name}.mp4`],
+    `[0:v]setpts=(PTS-STARTPTS)/${speed},fps=30,scale=1920:1080:flags=lanczos,setsar=1${hold ? `,tpad=stop_mode=clone:stop_duration=${hold}` : ''}[v]`);
 }
 function card(kind, w, h, secs, lines, label) {
   const f = `[0:v]` + lines.map(([s, font, size, color, y]) => text(s, font, size, color, CENTER, y, ':text_align=C')).join(',') + `,fade=t=in:st=0:d=0.3,setsar=1[v]`;
@@ -150,7 +152,7 @@ if (which !== 'reel') {
   recY(7490, 7512, 1.5, 'So: open-ended invention. And every screen size.');
   recY(7512, 7660, 5, 'While it works, I play. Meteors. Night. Walking as a mortal.');
   recY(7660, 9560, 150, 'Invention with no list of inventions: materials, operations, whatever people find.');
-  recY(9565, 9585, 1.5, 'Third prompt: make it a game people can come back to.');
+  recY(9565, 9585, 1.5, 'Last prompt: make it a game people can come back to.');
   recY(9590, 10590, 150, 'Start screen, autosave, time skip, prophets, charts.');
   recY(10603, 10780, 6, 'Letting forty years pass, then reading what happened.');
   recY(10980, 11065, 4, 'The world, charted from its own records.');
@@ -163,7 +165,7 @@ if (which !== 'reel') {
   demoY('04_powers', 0, 52, 1.25, 'settlement list, bless land, rain, smite');
   demoY('05_prophet', 0, 55.8, 1.25, 'speak to one, name the god, give a commandment');
   demoY('06_time', 0, 21.8, 1, 'let time pass: 100 years');
-  demoY('06b_summary', 9, 33.4, 1, 'the last years go by, then the summary');
+  demoY('06b_summary', 20, 33.2, 1, 'the last years go by, then the summary', 9);
   demoY('07_charts', 0, 30.1, 1.25, 'charts');
   demoY('08_chronicle', 0, 15.4, 1, 'chronicle');
   demoY('09_made', 0, 28.3, 1, 'what one person made');
@@ -176,9 +178,9 @@ if (which !== 'reel') {
 
 // ======================= the Reel =======================
 if (which !== 'youtube') {
-  demoR('11_world', 44, 47.4, 1, 'hook: the largest settlement', 'An AI built this world in 3 hours');
+  demoR('04_powers', 13, 16.4, 1, 'hook: over a settlement by the water', 'An AI built this world in 3 hours');
   recR(4, 22, 4, 'One prompt.', [440, 60, 1060, 600]);
-  recR(30, 11310, 1, '3 hours 8 minutes of building, one second in every thirty shown', undefined, { every: 30 });
+  recR(30, 11310, 1, '3 hours 8 minutes of building, at 900 times the speed', undefined, { every: 30 });
   recR(2350, 2374, 8, 'Minute 39: the first world', [0, 100, 1918, 978]);
   recR(6112, 6136, 8, '1 hour 40: the same world in 3D', [936, 170, 982, 880]);
   demoR('01_start', 0, 4.2, 1, 'start screen, begin a new world');
@@ -191,7 +193,7 @@ if (which !== 'youtube') {
   demoR('06_time', 6, 21, 3, 'let time pass');
   demoR('06b_summary', 30, 37, 1.75, 'the summary');
   demoR('10_descend', 4, 14, 2.5, 'descend');
-  demoR('11_world', 36, 56, 4, 'the world', 'Nothing here was scripted');
+  demoR('11_world', 40, 60, 4, 'the world', 'Nothing here was scripted');
   card('r', 1080, 1920, 3, [['E D E N', 'ge', 150, GOLD, 700], ['Free in your browser', 'sb', 56, INK, 920], ['Link in bio', 'sb', 44, DIM, 1020]], 'end card');
   finish('EDEN_reel');
 }
