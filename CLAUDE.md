@@ -9,6 +9,7 @@ Browser god-sim / artificial-life sandbox. Full plan and milestone gates: `docs/
 - `npx tsx experiments/trace.ts` — replay the last ticks of an agent before a given cause of death (balance debugging)
 - `npm run build` — typecheck + production bundle in `dist/`: static files with relative paths, so the folder can be put on any static host or sub-path. `npx vite preview --port 4173` serves it locally (launch config `eden-built`).
 - `node scripts/make-icons.mjs` — redraws the app icons in `public/`
+- Filming (needs Chrome, ffmpeg and the built game on :4173; everything lands in the git-ignored `video/`): `node scripts/record/demo.mjs landscape|portrait <empty profile dir> [scene,scene]` plays the built game in a headless Chrome and records each scene to `video/raw/`; `node scripts/record/scan.mjs <session recording.mp4>` lists the moments of a screen recording where something other than the session was on screen; `node scripts/record/cut.mjs <session recording.mp4> [youtube|reel] [--clean]` assembles the two rough cuts and a timeline for each.
 
 ## Invariants (do not break)
 - `src/sim/` is pure TypeScript: no DOM, no `Math.random`, no `Date`/`performance`. All randomness goes through `core/rng.ts` on `state.rng`.
@@ -28,9 +29,10 @@ Browser god-sim / artificial-life sandbox. Full plan and milestone gates: `docs/
 - `src/ui/` Preact panels: `App.tsx` (HUD, inspector, chronicle, timelines, new world) and `Screens.tsx` (start screen, guide, let time pass and its summary, the god's following, charts)
 - `public/` web manifest, icons and `sw.js` (registered only in the built game; network first for the page, cache first for hashed assets)
 - `experiments/` headless experiment runner, `tests/` Vitest
+- `scripts/record/` filming and cutting scripts (no part of the game), `.github/workflows/pages.yml` tests, builds and publishes `dist/` to GitHub Pages on every push to `main`
 
 ## Status
-- **M0, M1 done** (commit `2b3f843`): world, autonomous humans, settlements, god powers.
+- **M0, M1 done** (commit `8878fc1`): world, autonomous humans, settlements, god powers.
 - **M2 done**: relations (partner/kin/friend/rival), memories, chronicle from event records, family tab, Mortal Mode (`systems/mortal.ts`), IndexedDB saves + export + branching (`src/save.ts`), scenarios (`src/scenarios.ts`).
 - **M3.1 done**: knowledge (`agents/knowledge.ts`, a per-person bitmask; farming is the only authored idea left, discovered by chance while foraging, taught in conversation and parent to child, lost when the last holder dies; the authored `storage` and `tools` were replaced by invention, below) and sown fields (`systems/farming.ts`, `world.farm` layer; a field goes wild after `farmFallowYears` without a farmer).
 - **M3.2 done**: wild grazers (`systems/animals.ts`, `state.animals`): eat tile food down to `animalStubble`, flee people, breed when fat, starve otherwise; people hunt them (`Act.Hunt`), more so once they have tools. "Create herd" god power. In a 256x256 world herds settle near 1,000, then fall to about 100 by year 120 as people spread and hunt.
