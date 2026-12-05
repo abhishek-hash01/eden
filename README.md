@@ -30,3 +30,7 @@ Headless experiments: `npx tsx experiments/run.ts viability --seeds 10 --years 2
 ## How it was made
 
 Built in one sitting of about three hours with Claude Code (Claude Fable 5.2), from one prompt and four follow-ups. `docs/PLAN.md` is the plan it started from; `CLAUDE.md` is the running record of what was built and what was measured. `scripts/record/` holds the scripts that filmed the finished game and cut the video of the session.
+
+## License
+
+MIT. See `LICENSE`.
