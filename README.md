@@ -9,7 +9,8 @@ You are the god of that world. You can watch, change the land, send rain or a me
 - Nothing is sent anywhere. Worlds are saved in your own browser, and the game works offline after the first visit.
 - Works with mouse and keyboard, and with touch on a phone or tablet.
 - What people make is not picked from a list. They combine materials with a few operations and keep what works better than what they had.
-- Era Jump advances the calendar by 1,000 to 10 million years. It uses the world's living population, settlements, farming, and crafts to project scientific milestones. The current people and map carry forward, and the milestones appear in the projection report.
+- Farming, crafts, and settlements build toward scientific discoveries during ordinary play. Seed selection helps crops grow, ceramics increase food storage, irrigation helps crops during drought, and germ theory slows the spread of sickness.
+- Era Jump advances the calendar by 1,000 to 10 million years. It estimates discoveries over the skipped interval and carries the current people and map forward. New discoveries appear in the Chronicle and apply when play resumes.
 
 ## What it does not do
 

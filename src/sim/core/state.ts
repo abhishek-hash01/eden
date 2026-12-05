@@ -192,6 +192,7 @@ export interface Settlement {
 export interface SimEvent {
   t: number;
   type: string;
+  year?: number; // calendar date for a discovery made during an Era Jump
   a?: number; // agent id
   b?: number; // other agent / settlement id
   x?: number;

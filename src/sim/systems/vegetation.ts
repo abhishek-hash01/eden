@@ -2,6 +2,7 @@ import type { SimConfig } from '../core/config';
 import type { SimState } from '../core/state';
 import { ticksPerYear } from '../core/config';
 import { Biome } from '../world/world';
+import { hasScience, Science } from './era';
 
 const SEASON_TEMP = [0, 0.15, 0, -0.25];
 
@@ -35,6 +36,8 @@ export function stepVegetation(s: SimState) {
   const season = seasonOf(cfg, tick);
   const phase = tick % tpd;
   const r = cfg.foodRegrow * cfg.growthMult;
+  const farmRate = r * cfg.farmGrowth * (hasScience(s, Science.SeedSelection) ? 1.15 : 1);
+  const irrigation = hasScience(s, Science.Irrigation);
   for (let y = phase; y < h; y += tpd) {
     let i = y * w;
     for (let x = 0; x < w; x++, i++) {
@@ -43,14 +46,17 @@ export function stepVegetation(s: SimState) {
       if (farm[i] !== 0) {
         const b = biome[i];
         if (struct[i] >= 0 || (b !== Biome.Grass && b !== Biome.Dry) || tick - farm[i] > fallow) { farm[i] = 0; s.c.fields--; }
-        else { if (cap < cfg.farmCap) cap = cfg.farmCap; rate = r * cfg.farmGrowth; }
+        else { if (cap < cfg.farmCap) cap = cfg.farmCap; rate = farmRate; }
       }
       if (cap <= 0) continue;
       let g = growthFactor(temp[i], season);
       let f = food[i];
       if (drought[i] !== 0) {
         if (tick >= drought[i]) drought[i] = 0;
-        else { g *= cfg.droughtGrowth; f -= f * cfg.droughtDecay; }
+        else if (irrigation && farm[i] !== 0) {
+          g *= (1 + cfg.droughtGrowth) / 2;
+          f -= f * cfg.droughtDecay / 2;
+        } else { g *= cfg.droughtGrowth; f -= f * cfg.droughtDecay; }
       }
       if (g > 0) f += rate * g * (f + 0.15 * cap) * (1 - f / cap);
       if (g < 0.15) f -= f * cfg.winterDecay * (1 - g / 0.15);

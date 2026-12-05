@@ -167,7 +167,7 @@ export function LetTimePass({ game, onClose }: { game: Game; onClose: () => void
           </>
         ) : (
           <>
-            <p class="muted">Project approximate science milestones from your world’s population, settlements, farming and known crafts. Your current people and map carry forward. Discoveries appear in the projection while gameplay stays the same.</p>
+            <p class="muted">Advance the calendar and estimate scientific discoveries from your world’s population, settlements, farming and known crafts. Your current people and map carry forward, and discoveries apply when play resumes.</p>
             {blocked ? <p class="rival">{blocked}</p> : (
               <>
                 <div class="skip-choices">
@@ -257,6 +257,7 @@ export function SkipSummaryPanel({ game, s, open }: { game: Game; s: SkipSummary
           {(s.wars > 0 || s.warDead > 0) && <Fact label="Wars">{s.wars} begun<span class="muted"> · {num(s.warDead)} killed in the wars that ended</span></Fact>}
           {(s.leaders > 0 || s.halls > 0 || s.walled > 0 || s.captured > 0) && <Fact label="Rule">{s.leaders} came to lead a settlement<span class="muted"> · {s.halls} halls raised, {s.walled} palisades closed{s.submitted > 0 ? `, ${s.submitted} ${s.submitted === 1 ? 'settlement' : 'settlements'} gave in to another` : ''}{s.revolts > 0 ? `, ${s.revolts} rose against a lord` : ''}{s.captured > 0 ? `, ${num(s.captured)} people taken captive` : ''}</span></Fact>}
           <Fact label="Ways of making things">{arrow(s.recipesFrom, s.recipesTo)} known<span class="muted"> · {s.invented} worked out for the first time{s.records > 0 ? `, ${s.records} of them better than anything before` : ''}, {s.lostCrafts} lost with the last who knew them</span></Fact>
+          {s.science > 0 && <Fact label="Scientific discoveries">{num(s.science)} in the chronicle</Fact>}
           {(s.farmersFrom > 0 || s.farmersTo > 0) && <Fact label="People who can farm">{arrow(s.farmersFrom, s.farmersTo)}</Fact>}
           {(s.believersFrom > 0 || s.believersTo > 0 || s.prophetsDied > 0) && <Fact label="Believers">{arrow(s.believersFrom, s.believersTo)}{s.prophetsDied > 0 && <span class="muted"> · {s.prophetsDied} of your prophets died</span>}</Fact>}
           {(s.famines > 0 || s.plagues > 0) && <Fact label="Hard years">{s.famines > 0 ? `${s.famines} year${s.famines === 1 ? '' : 's'} of famine` : ''}{s.famines > 0 && s.plagues > 0 ? ' · ' : ''}{s.plagues > 0 ? `${s.plagues} sickness${s.plagues === 1 ? '' : 'es'} burned out` : ''}</Fact>}

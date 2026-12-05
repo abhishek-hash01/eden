@@ -8,6 +8,7 @@ import { addMem } from '../agents/memory';
 import { cheb, isAdult } from '../agents/relations';
 import { rebuildWars } from './conflict';
 import { passWalls, updateRule } from './society';
+import { hasScience, Science } from './era';
 
 /** How much food a hut can keep. It holds more if someone living there owns something good for storing food. */
 export function storeCap(sim: Simulation, st: Structure): number {
@@ -15,7 +16,8 @@ export function storeCap(sim: Simulation, st: Structure): number {
   if (st.kind === 2) return cfg.hallStore;
   let best = 0;
   for (const id of st.owners) { const o = sim.byId.get(id); if (o && o.bonus[5] > best) best = o.bonus[5]; } // U.Store
-  return cfg.hutStore * (st.kind === 1 ? cfg.houseStore : 1) * (1 + cfg.useStore * best);
+  const ceramics = hasScience(sim.s, Science.Ceramics) ? 1.15 : 1;
+  return cfg.hutStore * (st.kind === 1 ? cfg.houseStore : 1) * (1 + cfg.useStore * best) * ceramics;
 }
 
 const BUILDABLE = (b: number) => b === Biome.Grass || b === Biome.Forest || b === Biome.Dry || b === Biome.Sand || b === Biome.Tundra;

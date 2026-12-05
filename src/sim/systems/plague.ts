@@ -3,6 +3,7 @@ import { ticksPerYear } from '../core/config';
 import { rnd } from '../core/rng';
 import type { Simulation } from '../sim';
 import { addMem } from '../agents/memory';
+import { hasScience, Science } from './era';
 
 /**
  * A sickness that passes between people who are close together. It damages health for as long as it lasts;
@@ -37,8 +38,9 @@ export function spread(sim: Simulation, a: Agent) {
   const s = sim.s;
   const cfg = s.cfg;
   const minBorn = s.tick - cfg.infantYears * ticksPerYear(cfg);
+  const chance = cfg.plagueSpread * (hasScience(s, Science.GermTheory) ? 0.75 : 1);
   sim.near(a.x, a.y, cfg.plagueReach, (b) => {
     if (b === a || b.sick > 0 || s.tick < b.immune || b.born > minBorn) return;
-    if (rnd(s.rng) < cfg.plagueSpread) infect(sim, b);
+    if (rnd(s.rng) < chance) infect(sim, b);
   });
 }

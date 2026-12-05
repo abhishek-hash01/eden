@@ -204,10 +204,10 @@ describe('invention in a living world', () => {
     const owner = adults(sim).find((p) => p.home >= 0 && sim.structById.get(p.home)!.owners.includes(p.id))!;
     const hut = sim.structById.get(owner.home)!;
     for (const id of hut.owners) { const o = sim.byId.get(id); if (o) bare(o); }
-    expect(storeCap(sim, hut)).toBeCloseTo(cfg.hutStore, 9);
+    const bareCap = storeCap(sim, hut); // including any world-wide storage improvement
     owner.items.push({ r: 0, u: [0, 0, 0, 0, 0, 0.5, 0, 0], w: 50 });
     recomputeBonus(owner);
-    expect(storeCap(sim, hut)).toBeCloseTo(cfg.hutStore * (1 + cfg.useStore * 0.5), 9);
+    expect(storeCap(sim, hut)).toBeCloseTo(bareCap * (1 + cfg.useStore * 0.5), 9);
 
     // Someone who knows how, standing where the materials are, makes it again; the wood it takes is really gone.
     const maker = adults(sim).find((p) => { bare(p); return wantToMake(sim, p) >= 0; });

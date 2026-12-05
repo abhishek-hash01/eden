@@ -2,7 +2,7 @@ import type { SimConfig } from '../sim/core/config';
 import type { SimEvent, Settlement, YearStats } from '../sim/core/state';
 import type { SaveMeta } from '../save';
 import type { Command, InspectData } from '../sim/sim';
-import type { EraReport } from '../sim/systems/era';
+import type { EraReport, ScienceDiscovery, ScienceProgress } from '../sim/systems/era';
 
 export type ToWorker =
   | { t: 'init'; cfg: Partial<SimConfig> }
@@ -67,6 +67,7 @@ export interface FrameStats {
   killed: number; // people killed by people so far this year
   /** What people make: counted from the recipes living people hold, about once a second. */
   craft: { known: number; ever: number; tried: number; found: number; top: { name: string; how: string; knowers: number; use: string }[] };
+  science: { discoveries: ScienceDiscovery[]; progress: ScienceProgress | null };
   /** The god's own following: the name people use, the commandment in force, the prophets, and what preaching did this year. */
   faith: { name: string; decree: number; max: number; prophets: { id: number; name: string; x: number; y: number; since: number }[]; creeds: number[]; sermons: number; converted: number; alms: number };
   /** Rule, counted from the settlements and people as they are: led settlements, halls standing, closed palisades, people held captive, and each settlement that others answer to. */
@@ -115,6 +116,7 @@ export interface SkipSummary {
   /** Rule: leaders chosen or followed by a child, halls raised, palisades closed, settlements that gave in to another, risings against a lord, people taken captive. */
   leaders: number; halls: number; walled: number; submitted: number; revolts: number; captured: number;
   recipesFrom: number; recipesTo: number; invented: number; records: number; lostCrafts: number;
+  science: number;
   farmersFrom: number; farmersTo: number;
   believersFrom: number; believersTo: number; prophetsDied: number;
   famines: number; plagues: number;

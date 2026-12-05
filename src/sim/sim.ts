@@ -12,7 +12,7 @@ import { addMem } from './agents/memory';
 import { K_COUNT, K_NAMES, forget } from './agents/knowledge';
 import { canSow } from './systems/farming';
 import { endSickness } from './systems/plague';
-import { calendarYear, projectEra } from './systems/era';
+import { calendarYear, projectEra, researchYear } from './systems/era';
 import { CREED_COUNT, CREED_NAMES, findListener } from './systems/belief';
 import { findFoe, hasGrudge, rebuildWars, yearlyFeuds } from './systems/conflict';
 import { M_NAMES, Node, U_COUNT, U_NAMES, forgetRecipes, parse, recomputeBonus, wantToMake } from './systems/craft';
@@ -524,6 +524,9 @@ export class Simulation {
     if (believers > 0 && !(c.faithMark & 1)) { c.faithMark |= 1; this.ev({ t: s.tick, type: 'faith', s: 'rise', n: believers }); }
     if (believers * 2 >= pop && pop >= 20 && !(c.faithMark & 2)) { c.faithMark |= 2; this.ev({ t: s.tick, type: 'faith', s: 'half', n: believers }); }
     if (believers === 0 && c.faithMark & 1) { c.faithMark = 0; this.ev({ t: s.tick, type: 'faith', s: 'gone' }); }
+    for (const discovery of researchYear(s)) {
+      this.ev({ t: s.tick, type: 'science', s: discovery.name, bn: discovery.detail });
+    }
     // Keep the event log bounded: old routine events go first.
     if (s.events.length > 40000) {
       const cut = s.events.length - 20000;
@@ -539,7 +542,12 @@ export class Simulation {
     const report = projectEra(this.s, years);
     if (!report) return null;
     // Land on the next tick so events recorded before the jump keep their original dates.
-    this.ev({ t: this.s.tick + 1, type: 'era', n: years });
+    const arrival = this.s.tick + 1;
+    for (const discovery of report.discoveries) {
+      if (discovery.year <= report.fromYear) continue;
+      this.ev({ t: arrival, type: 'science', year: discovery.year, s: discovery.name, bn: discovery.detail });
+    }
+    this.ev({ t: arrival, type: 'era', n: years });
     this.step();
     return report;
   }

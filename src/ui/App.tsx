@@ -386,6 +386,14 @@ function WorldInfo({ game, open }: { game: Game; open: (p: Panel) => void }) {
   if (!s) return null;
   return (
     <>
+      <div class="knowbox">
+        <div class="knowhead">Scientific discoveries</div>
+        {s.science.discoveries.length === 0 && !s.science.progress && <div class="muted small">Research grows as people farm, make tools, and form settlements.</div>}
+        {s.science.progress && <div class="kv"><span>{s.science.progress.name}</span><span>{s.science.progress.percent}% researched</span></div>}
+        {s.science.discoveries.map(({ name, detail, year }) => (
+          <div class="made-row" key={name} title={detail}><span>{name}</span><span class="muted nowrap">{yearText(year)}</span></div>
+        ))}
+      </div>
       {(s.believers > 0 || s.praying > 0 || s.faith.prophets.length > 0) && (
         <div class="knowbox" title="Belief begins when people see a miracle or hear a prophet. It spreads when they talk and fades when prayers go unanswered.">
           <div class="knowhead click" onClick={() => open('faith')}>{s.faith.name ? `The following of ${s.faith.name}` : 'Belief'} ▸</div>

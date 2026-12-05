@@ -4,6 +4,7 @@ import { Simulation } from '../sim/sim';
 import { ticksPerYear } from '../sim/core/config';
 import { seasonOf } from '../sim/systems/vegetation';
 import { U_NAMES } from '../sim/systems/craft';
+import { knownScience, scienceInProgress } from '../sim/systems/era';
 import { CREED_COUNT } from '../sim/systems/belief';
 import { hallOf, isGate, subjectsOf, titleOf } from '../sim/systems/society';
 import type { SimEvent } from '../sim/core/state';
@@ -48,7 +49,7 @@ const livingSettlements = () => sim!.s.settlements.reduce((m, v) => m + (v.ended
 function startSkip(years: number) {
   if (!sim || skip || years <= 0) return;
   const s = sim.s, tpy = ticksPerYear(s.cfg);
-  const n: Record<string, number> = { founded: 0, abandoned: 0, merged: 0, war: 0, warDead: 0, invention: 0, records: 0, lostcraft: 0, sickDead: 0, plagueend: 0, famine: 0, prophetdead: 0, leader: 0, succession: 0, hall: 0, walled: 0, submit: 0, revolt: 0, captive: 0 };
+  const n: Record<string, number> = { founded: 0, abandoned: 0, merged: 0, war: 0, warDead: 0, invention: 0, records: 0, lostcraft: 0, science: 0, sickDead: 0, plagueend: 0, famine: 0, prophetdead: 0, leader: 0, succession: 0, hall: 0, walled: 0, submit: 0, revolt: 0, captive: 0 };
   const now = performance.now();
   skip = {
     fromTick: s.tick, toTick: (Math.floor(s.tick / tpy) + Math.round(years)) * tpy, started: now, lastPost: 0, lastFrame: now, stop: false,
@@ -58,7 +59,7 @@ function startSkip(years: number) {
   sim.tap = (e: SimEvent) => {
     switch (e.type) {
       case 'founded': case 'abandoned': case 'merged': case 'war': case 'lostcraft': case 'plagueend': case 'famine': case 'prophetdead':
-      case 'leader': case 'succession': case 'hall': case 'walled': case 'submit': case 'revolt': case 'captive': n[e.type]++; break;
+      case 'leader': case 'succession': case 'hall': case 'walled': case 'submit': case 'revolt': case 'captive': case 'science': n[e.type]++; break;
       case 'invention': n.invention++; if (e.n) n.records++; break;
       case 'peace': case 'warover': n.warDead += e.n ?? 0; break;
       case 'death': if (e.s === 'sickness') n.sickDead++; break;
@@ -97,6 +98,7 @@ function finishSkip() {
     wars: k.n.war, warDead: k.n.warDead,
     leaders: k.n.leader + k.n.succession, halls: k.n.hall, walled: k.n.walled, submitted: k.n.submit, revolts: k.n.revolt, captured: k.n.captive,
     recipesFrom: k.recipesFrom, recipesTo: livingRecipes(), invented: k.n.invention, records: k.n.records, lostCrafts: k.n.lostcraft,
+    science: k.n.science,
     farmersFrom: k.farmersFrom, farmersTo: c.knowers[0] ?? 0,
     believersFrom: k.believersFrom, believersTo: livingBelievers(), prophetsDied: k.n.prophetdead,
     famines: k.n.famine, plagues: k.n.plagueend,
@@ -211,6 +213,7 @@ function postFrame(quiet = false) {
       raids: s.c.raids, killed: s.c.killed, wars, rule,
       faith: { name: s.god.name, decree: s.god.decree, max: cfg.prophetMax, prophets, creeds, sermons: s.c.sermons, converted: s.c.converted, alms: s.c.alms },
       craft: { known: craftKnown, ever: s.recipes.length, tried: s.c.attempts, found: s.c.inventions, top: craftTop },
+      science: { discoveries: knownScience(s), progress: scienceInProgress(s) },
     },
     possessed: s.possessed,
     fresh,
@@ -219,7 +222,7 @@ function postFrame(quiet = false) {
   if (!quiet) {
     // A long backlog (a world just loaded, or centuries just passed) goes across in bigger pieces.
     const step = s.events.length - evCursor > 400 ? 4000 : 400;
-    if (evCursor < s.events.length) msg.events = s.events.slice(evCursor, evCursor + step).map((e) => ({ ...e, year: year(e.t) }));
+    if (evCursor < s.events.length) msg.events = s.events.slice(evCursor, evCursor + step).map((e) => ({ ...e, year: e.year ?? year(e.t) }));
     if (evCursor > s.events.length) evCursor = s.events.length; // the log was trimmed
     else evCursor = Math.min(s.events.length, evCursor + step);
     if (fresh) msg.era = s.era?.latest ?? null;

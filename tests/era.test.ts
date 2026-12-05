@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { decodeState, encodeState } from '../src/save';
 import { ticksPerYear } from '../src/sim/core/config';
+import type { Structure } from '../src/sim/core/state';
 import { Simulation } from '../src/sim/sim';
-import { MAX_ERA_YEARS, MIN_ERA_YEARS } from '../src/sim/systems/era';
+import { hasScience, knownScience, MAX_ERA_YEARS, MIN_ERA_YEARS, Science, scienceInProgress } from '../src/sim/systems/era';
+import { storeCap } from '../src/sim/systems/structures';
 
 const world = (initialPop = 24) => Simulation.create({ width: 128, height: 128, initialPop, initialGroups: 2, seed: 7 });
 
@@ -22,6 +24,7 @@ describe('era jumps', () => {
     expect(sim.s.rng).toEqual(exact.s.rng);
     expect(sim.s.history).toEqual([]);
     expect(sim.s.events.find((event) => event.type === 'era')?.t).toBe(1);
+    expect(sim.s.events.filter((event) => event.type === 'science').map((event) => event.year)).toEqual(report.discoveries.map(({ year }) => year));
     expect(report.discoveries.length).toBeGreaterThan(0);
     expect(report.discoveries.every(({ year }) => year > report.fromYear && year <= report.toYear)).toBe(true);
   });
@@ -60,6 +63,33 @@ describe('era jumps', () => {
     const withFarming = worldWithFarming.jumpEra(10_000)!;
     const seedSelection = (report: typeof without) => report.discoveries.find(({ name }) => name === 'Seed selection')!.year;
     expect(seedSelection(withFarming)).toBeLessThan(seedSelection(without));
+  });
+
+  it('makes and records scientific discoveries during detailed play', () => {
+    const sim = world();
+    for (const person of sim.s.agents) person.know |= 1;
+    sim.s.c.knowers[0] = sim.s.agents.length;
+    const tpy = ticksPerYear(sim.s.cfg);
+    // Sample the year-end path without simulating every tick between samples.
+    for (let year = 1; year <= 35 && !hasScience(sim.s, Science.SeedSelection); year++) {
+      sim.s.tick = year * tpy - 1;
+      sim.step();
+      if (year === 1) expect(scienceInProgress(sim.s)).toMatchObject({ name: 'Seed selection', percent: expect.any(Number) });
+    }
+    const discovery = knownScience(sim.s).find(({ name }) => name === 'Seed selection');
+    expect(discovery?.year).toBe(sim.year(sim.s.tick));
+    expect(sim.s.events.some((e) => e.type === 'science' && e.s === discovery?.name)).toBe(true);
+    expect(sim.s.era?.latest).toBeUndefined();
+  });
+
+  it('applies ceramics to food storage after a jump and after restoring an existing save', () => {
+    const sim = world();
+    const hut: Structure = { id: 1, x: 0, y: 0, owners: [], kind: 0, food: 0, built: 0, settlement: -1, emptySince: -1, need: 0 };
+    const before = storeCap(sim, hut);
+    sim.jumpEra(MAX_ERA_YEARS);
+    expect(hasScience(sim.s, Science.Ceramics)).toBe(true);
+    const restored = new Simulation(decodeState(encodeState(sim.s)));
+    expect(storeCap(restored, hut)).toBeCloseTo(before * 1.15);
   });
 
   it('rejects invalid durations, extinct worlds, and possession without changing time', () => {

@@ -85,7 +85,8 @@ export function describe(e: SimEvent, god = ''): string {
     case 'milestone': return `The world now holds ${e.n} people.`;
     case 'famine': return `A year of hunger: ${e.n} starve.`;
     case 'extinct': return 'The last human is dead. The world is silent.';
-    case 'era': return `An Era Jump projects ${(e.n ?? 0).toLocaleString('en-US')} years of discoveries.`;
+    case 'era': return `An Era Jump advances the world by ${(e.n ?? 0).toLocaleString('en-US')} years.`;
+    case 'science': return `${e.s}. ${e.bn}`;
     case 'record': return `${e.an} dies aged ${e.n}, older than anyone before.`;
     case 'possess': return `A god walks the earth as ${e.an}.`;
     case 'release': return `The god departs from ${e.an}.`;
