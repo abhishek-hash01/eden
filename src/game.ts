@@ -5,6 +5,7 @@ import type { Command, InspectData } from './sim/sim';
 import type { MortalDo } from './sim/systems/mortal';
 import { Renderer } from './render/renderer';
 import type { FrameStats, FromWorker, ToWorker } from './worker/protocol';
+import { U_NAMES } from './sim/systems/craft';
 import { SaveMeta, decodeState, deleteSave, encodeState, getSave, listSaves, putSave } from './save';
 
 export type Tool = 'inspect' | 'spawn' | 'herd' | 'plague' | 'drought' | 'meteor' | 'bless' | 'rain' | 'smite' | 'heal' | 'raise' | 'lower';
@@ -31,7 +32,9 @@ export const SPEED_LABELS = ['❚❚', '1×', '4×', '16×', 'MAX'];
 export interface ChronLine { t: number; year: number; text: string; kind: string; routine: boolean; x?: number; y?: number; a?: number; b?: number }
 
 const ROUTINE = new Set(['birth', 'death', 'bond', 'hut', 'stillbirth', 'raid']);
-const KNOW: Record<string, string> = { farming: 'farming', storage: 'storing food', tools: 'stone tools' };
+const KNOW: Record<string, string> = { farming: 'farming' };
+/** "a blade of stone", "an axe of stone and wood". Names of made things come from the simulation; only the article is added here. */
+export const aThing = (name: string) => (name.startsWith('a ') ? name : `${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name}`);
 
 /** Chronicle text. Every line is rendered from one real simulation event; nothing here is invented. */
 export function describe(e: SimEvent): string {
@@ -60,8 +63,16 @@ export function describe(e: SimEvent): string {
     case 'bond': return `${e.an} and ${e.bn} become partners.`;
     case 'hut': return `${e.an} builds a hut.`;
     case 'stillbirth': return 'A starving mother loses her child.';
+    case 'invention': {
+      const s = e.s ?? '';
+      const best = e.n ? ` Nothing made in this world has been better for ${U_NAMES[e.n - 1]}.` : '';
+      if (s.includes(' used for ')) return `${e.an} picks up ${s.replace(' used for ', ' and uses it for ')}. No one had thought to.${best}`;
+      return `${e.an} makes something no one has made before: ${aThing(s)}. The making: ${e.bn}.${best}`;
+    }
+    case 'reinvention': return `${e.an} works out again how to make ${aThing(e.s ?? '')}. No one alive remembered how.`;
+    case 'lostcraft': return `${e.an} dies, and no one alive knows how to make ${aThing(e.s ?? '')} any more. ${e.n} were made.`;
     case 'discovery': {
-      const what = e.s === 'farming' ? 'that seed put in the ground grows where it is put' : e.s === 'storage' ? 'how to keep food from spoiling' : 'how to shape stone into tools';
+      const what = 'that seed put in the ground grows where it is put';
       return e.n === 0 ? `${e.an} discovers ${what}. No one alive knew it.` : `${e.an} works out alone ${what}.`;
     }
     case 'lost': return `${e.an} dies, and the knowledge of ${KNOW[e.s ?? ''] ?? e.s} dies with them. No one alive remembers it.`;
@@ -101,7 +112,14 @@ export class Game {
   private exportNext = false;
   private keys = new Set<string>();
   private lastMove = 0;
-  private drag: { x: number; y: number; moved: number; pan: boolean; orbit: boolean; paint: boolean; lastPaint: number } | null = null;
+  private drag: { x: number; y: number; moved: number; pan: boolean; orbit: boolean; paint: boolean; lastPaint: number; touch: boolean } | null = null;
+  /** Fingers on the map, and the two-finger gesture under way (distance, angle, midpoint). */
+  private touches = new Map<number, { x: number; y: number }>();
+  private pinch: { d: number; a: number; mx: number; my: number } | null = null;
+  /** Direction held on the on-screen pad (touch screens have no WASD). */
+  private pad = { dx: 0, dy: 0 };
+  /** Turn the 3D view while an on-screen button is held: -1, 0 or 1. */
+  private turning = 0;
   /** False where the browser has no WebGL2: the flat map is then the only view. */
   has3d = false;
 
@@ -219,6 +237,9 @@ export class Game {
     this.emit(true);
   }
 
+  holdPad(dx: number, dy: number) { this.pad.dx = dx; this.pad.dy = dy; }
+  holdTurn(dir: number) { this.turning = dir; }
+
   toggleFollow() { this.renderer.follow = !this.renderer.follow && this.selectedId >= 0; this.emit(true); }
   get following() { return this.renderer.follow; }
 
@@ -309,7 +330,8 @@ export class Game {
   private logEvent(e: SimEvent, pop: number, bulk: boolean) {
     const text = describe(e);
     if (!text) return;
-    const routine = ROUTINE.has(e.type) || (e.type === 'discovery' && (e.n ?? 0) > 0); // repeat discoveries are kept with the births and deaths
+    // Repeat discoveries, and things made that set no record, are kept with the births and deaths.
+    const routine = ROUTINE.has(e.type) || (e.type === 'discovery' && (e.n ?? 0) > 0) || (e.type === 'invention' && !e.n) || e.type === 'reinvention';
     const line: ChronLine = { t: e.t, year: Math.floor(e.t / 480) + 1, text, kind: e.type === 'first' ? 'founded' : e.type, routine, x: e.x, y: e.y, a: e.a, b: e.b };
     if (routine) { this.routine.push(line); if (this.routine.length > 1500) this.routine.splice(0, 300); }
     else { this.chronicle.push(line); if (this.chronicle.length > 4000) this.chronicle.splice(0, 500); }
@@ -350,36 +372,78 @@ export class Game {
       this.renderer.zoomAt(e.offsetX, e.offsetY, e.deltaY < 0 ? 1.18 : 1 / 1.18);
     }, { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    const twoFingers = () => {
+      const [p, q] = [...this.touches.values()];
+      return { d: Math.hypot(q.x - p.x, q.y - p.y), a: Math.atan2(q.y - p.y, q.x - p.x), mx: (p.x + q.x) / 2, my: (p.y + q.y) / 2 };
+    };
     canvas.addEventListener('pointerdown', (e) => {
-      canvas.setPointerCapture(e.pointerId);
-      const pan = e.button !== 0 || this.tool === 'inspect';
-      const orbit = e.button !== 0 && this.renderer.mode3d;
-      this.drag = { x: e.offsetX, y: e.offsetY, moved: 0, pan, orbit, paint: !pan, lastPaint: performance.now() };
-      if (!pan) this.applyTool(e.offsetX, e.offsetY);
+      const touch = e.pointerType === 'touch';
+      if (touch) {
+        this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.touches.size >= 2) { // a second finger: this is a pinch, not a tap or a drag
+          this.drag = null;
+          this.renderer.cursor = null;
+          this.pinch = this.touches.size === 2 ? twoFingers() : this.pinch;
+          return;
+        }
+      }
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
+      // A finger always moves the view when dragged and acts when tapped, so a power is never used by accident while zooming.
+      const pan = touch || e.button !== 0 || this.tool === 'inspect';
+      const orbit = !touch && e.button !== 0 && this.renderer.mode3d;
+      this.drag = { x: e.clientX, y: e.clientY, moved: 0, pan, orbit, paint: !pan, lastPaint: performance.now(), touch };
+      if (!pan) this.applyTool(e.clientX, e.clientY);
     });
     canvas.addEventListener('pointermove', (e) => {
       const def = this.toolDef();
-      if (this.tool !== 'inspect') {
-        const [x, y] = this.renderer.screenToTile(e.offsetX, e.offsetY);
+      const touch = e.pointerType === 'touch';
+      if (touch) {
+        const t = this.touches.get(e.pointerId);
+        if (t) { t.x = e.clientX; t.y = e.clientY; }
+        if (this.pinch && this.touches.size === 2) {
+          const now = twoFingers(), was = this.pinch;
+          this.pinch = now;
+          if (was.d > 10 && now.d > 10) this.renderer.zoomAt(now.mx, now.my, now.d / was.d);
+          if (this.mortalId < 0) this.renderer.pan(now.mx - was.mx, now.my - was.my);
+          if (this.renderer.mode3d && this.renderer.view3d) {
+            let da = now.a - was.a;
+            if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI;
+            this.renderer.view3d.yaw += da; // the ground turns with the fingers
+          }
+          return;
+        }
+      } else if (this.tool !== 'inspect') {
+        const [x, y] = this.renderer.screenToTile(e.clientX, e.clientY);
         this.renderer.cursor = { x, y, r: def.r, color: def.color };
       }
       const d = this.drag;
       if (!d) return;
-      const dx = e.offsetX - d.x, dy = e.offsetY - d.y;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
       d.moved += Math.abs(dx) + Math.abs(dy);
-      d.x = e.offsetX; d.y = e.offsetY;
+      d.x = e.clientX; d.y = e.clientY;
       if (d.orbit) this.renderer.view3d?.orbit(dx, dy);
-      else if (d.pan) { if (d.moved > 4 && this.mortalId < 0) this.renderer.pan(dx, dy); }
-      else if (d.paint && def.drag && performance.now() - d.lastPaint > 110) { d.lastPaint = performance.now(); this.applyTool(e.offsetX, e.offsetY); }
+      else if (d.pan) { if (d.moved > (d.touch ? 10 : 4) && this.mortalId < 0) this.renderer.pan(dx, dy); }
+      else if (d.paint && def.drag && performance.now() - d.lastPaint > 110) { d.lastPaint = performance.now(); this.applyTool(e.clientX, e.clientY); }
     });
-    canvas.addEventListener('pointerup', (e) => {
+    const lift = (e: PointerEvent, cancelled: boolean) => {
+      const touch = e.pointerType === 'touch';
+      if (touch) {
+        this.touches.delete(e.pointerId);
+        if (this.pinch) { if (this.touches.size === 0) this.pinch = null; this.drag = null; return; } // the end of a pinch is not a tap
+      }
       const d = this.drag;
       this.drag = null;
-      if (!d || e.button !== 0 || this.tool !== 'inspect' || d.moved > 4 || this.mortalId >= 0) return;
-      this.select(this.renderer.pickAt(e.offsetX, e.offsetY));
-    });
+      if (!d || cancelled || d.moved > (d.touch ? 10 : 4)) return;
+      if (d.touch && this.tool !== 'inspect') { if (this.mortalId < 0) this.applyTool(e.clientX, e.clientY); return; }
+      if (e.button !== 0 || this.tool !== 'inspect' || this.mortalId >= 0) return;
+      this.select(this.renderer.pickAt(e.clientX, e.clientY));
+    };
+    canvas.addEventListener('pointerup', (e) => lift(e, false));
+    canvas.addEventListener('pointercancel', (e) => lift(e, true));
     canvas.addEventListener('pointerleave', () => { this.renderer.cursor = null; });
     window.addEventListener('resize', () => this.renderer.resize());
+    window.addEventListener('orientationchange', () => setTimeout(() => this.renderer.resize(), 250));
+    window.visualViewport?.addEventListener('resize', () => this.renderer.resize());
     window.addEventListener('keydown', (e) => {
       const tag = (e.target as HTMLElement).tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -391,7 +455,7 @@ export class Game {
       if (k === '-') { this.setSpeed(this.speed - 1); return; }
       if (k === 'v' && !e.repeat) { this.setView3d(!this.view3d); return; }
       if (this.mortalId >= 0) {
-        const map: Record<string, MortalDo> = { e: 'gather', q: 'drink', r: 'rest', f: 'eat', t: 'talk', g: 'mate', b: 'build', x: 'store', c: 'sow', h: 'hunt', k: 'attack', z: 'steal' };
+        const map: Record<string, MortalDo> = { e: 'gather', q: 'drink', r: 'rest', f: 'eat', t: 'talk', g: 'mate', b: 'build', x: 'store', c: 'sow', h: 'hunt', k: 'attack', z: 'steal', m: 'tinker', n: 'make' };
         if (k === 'escape') this.release();
         else if (map[k] && !e.repeat) this.mortal(map[k]);
         return;
@@ -407,13 +471,15 @@ export class Game {
 
   private heldKeys(dt: number, now: number) {
     const k = this.keys;
-    let dx = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
-    let dy = (k.has('s') || k.has('arrowdown') ? 1 : 0) - (k.has('w') || k.has('arrowup') ? 1 : 0);
+    let dx = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0) + this.pad.dx;
+    let dy = (k.has('s') || k.has('arrowdown') ? 1 : 0) - (k.has('w') || k.has('arrowup') ? 1 : 0) + this.pad.dy;
+    dx = Math.sign(dx); dy = Math.sign(dy);
     const v3 = this.renderer.mode3d ? this.renderer.view3d : null;
     if (v3 && this.mortalId < 0) {
       const turn = (k.has('e') ? 1 : 0) - (k.has('q') ? 1 : 0);
       if (turn) v3.orbit(turn * 260 * dt, 0);
     }
+    if (v3 && this.turning) v3.orbit(this.turning * 260 * dt, 0);
     if (!dx && !dy) return;
     if (this.mortalId >= 0) {
       if (v3) {

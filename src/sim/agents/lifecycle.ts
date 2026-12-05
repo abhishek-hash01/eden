@@ -9,6 +9,7 @@ import { addMem } from './memory';
 import { teach } from './knowledge';
 import { endSickness, spread } from '../systems/plague';
 import { dailyFaith } from '../systems/belief';
+import { dailyWear, teachRecipe } from '../systems/craft';
 
 /** Per-tick physiology. Returns false if the agent died. */
 export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
@@ -57,7 +58,7 @@ export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
   let cold = 0;
   const st = seasonalTemp(world.temp[here], season);
   if (st < 0.25 && world.struct[here] < 0) {
-    cold = cfg.exposureDamage * (0.25 - st) * 4 * (1.4 - coldResist(a.genes)) * (asleep ? 1.5 : 0.6);
+    cold = cfg.exposureDamage * (0.25 - st) * 4 * (1.4 - coldResist(a.genes)) * (asleep ? 1.5 : 0.6) * (1 - cfg.useWarm * a.bonus[6]); // U.Warm
     dmg += cold;
   }
   if (dmg > 0) {
@@ -94,8 +95,10 @@ export function daily(sim: Simulation, a: Agent): boolean {
     for (const pid of [a.mother, a.father]) {
       const par = sim.byId.get(pid);
       if (par && par.know & ~a.know && cheb(a.x, a.y, par.x, par.y) <= 4) teach(sim, par, a, cfg.teachChildDaily);
+      if (par && age >= cfg.learnAge && par.rec.length > 0 && cheb(a.x, a.y, par.x, par.y) <= 4) teachRecipe(sim, par, a, cfg.teachChildDaily);
     }
   }
+  dailyWear(sim, a);
   if (a.home >= 0) {
     const h = sim.structById.get(a.home);
     if (!h) a.home = -1;

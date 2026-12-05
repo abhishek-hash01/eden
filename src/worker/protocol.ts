@@ -43,7 +43,7 @@ export interface FrameStats {
   births: number;
   deaths: number;
   seed: number;
-  know: number[]; // living people who hold each kind of knowledge (farming, storage, tools)
+  know: number[]; // living people who hold each kind of knowledge (farming)
   fields: number;
   animals: number;
   hunted: number; // so far this year
@@ -53,6 +53,8 @@ export interface FrameStats {
   prayAt: number; // tile index of one of them, -1 if none
   raids: number; // thefts so far this year
   killed: number; // people killed by people so far this year
+  /** What people make: counted from the recipes living people hold, about once a second. */
+  craft: { known: number; ever: number; tried: number; found: number; top: { name: string; how: string; knowers: number; use: string }[] };
   /** Wars under way: settlement ids and names, and those killed in each so far. */
   wars: { a: number; b: number; an: string; bn: string; dead: number; year: number }[];
 }

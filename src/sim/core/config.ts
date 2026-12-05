@@ -63,8 +63,6 @@ export interface SimConfig {
   // knowledge
   discovery: number; // multiplier on all discovery chances; 0 = nothing is ever discovered
   discoverFarming: number; // chance per tick spent harvesting
-  discoverStorage: number; // chance per trip putting food by at home
-  discoverTools: number; // chance per tick spent cutting wood
   teachChance: number; // per conversation, per thing the other does not know
   teachChildDaily: number; // per day a child spends near a parent
   learnAge: number; // years
@@ -76,8 +74,6 @@ export interface SimConfig {
   farmWaterDist: number;
   farmFallowYears: number; // a field no farmer works for this long goes wild
   fieldsPerHousehold: number;
-  storageMult: number; // hut store size for those who know how to keep food
-  toolsMult: number; // harvest and wood-cutting speed with tools
 
   // wild animals
   animalDensity: number; // founding animals per fertile tile
@@ -136,11 +132,36 @@ export interface SimConfig {
   warZeal: number; // urge to attack an enemy in a war, against 1 for a personal grudge
   fightHit: number; // chance a blow lands
   fightDamage: number; // health lost to a blow from an average-sized, bare-handed person
-  fightTools: number; // damage multiplier for those who know stone tools
   fightSettle: number; // chance per landed blow that an ordinary grudge is satisfied
   fightPatience: number; // ticks before an attacker gives up a chase
   fleeDist: number; // tiles someone runs
   fleeTicks: number; // how long after a blow the attacker is still feared
+
+  // making things (systems/craft.ts)
+  invention: number; // 0 = no one ever tries to make anything; scales the urge to try
+  tinkerTicks: number; // time one attempt takes
+  tinkerUrge: number; // how strongly a fed, rested adult wants to try something, against gathering and company
+  tinkerRestDays: number; // days before the same person tries something again (divided by `invention`)
+  craftTicks: number; // time to make something already known
+  craftReach: number; // tiles within which raw materials are fetched
+  craftWood: number; // wood taken from a tree for each wooden part
+  craftWorth: number; // a known thing is made only if it would be this much better than what they hold
+  craftRetryDays: number; // wait before trying again to make something that could not be made here
+  craftNotable: number; // a recipe made this many times is recorded when the last person who knows it dies
+  recipeMaxSize: number; // largest tree of operations anyone can hold in mind
+  recipeCap: number; // ways of making things one person can remember
+  itemCap: number; // made things one person carries
+  itemLife: number; // uses a thing of average toughness and hardness lasts
+  dailyWear: number; // uses' worth of wear per day on things worn or carried
+  stockCap: number; // bones, hides and sinews a hunter keeps, each
+  useCut: number; // harvest and wood-cutting speed: 1 + useCut x the item's cutting score
+  useHunt: number; // added to the chance a hunting strike lands
+  useStrike: number; // damage in a fight: 1 + useStrike x score
+  useDig: number; // sowing speed and how much land a household keeps: 1 + useDig x score
+  useCarry: number; // carrying capacity: 1 + useCarry x score
+  useStore: number; // hut store: 1 + useStore x the best score among its owners
+  useWarm: number; // share of cold damage a perfect garment would stop
+  useCook: number; // meal value: 1 + useCook x score
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
@@ -198,8 +219,6 @@ export const DEFAULT_CONFIG: SimConfig = {
 
   discovery: 1,
   discoverFarming: 1e-5,
-  discoverStorage: 4e-5,
-  discoverTools: 3e-4,
   teachChance: 0.12,
   teachChildDaily: 0.03,
   learnAge: 5,
@@ -210,8 +229,6 @@ export const DEFAULT_CONFIG: SimConfig = {
   farmWaterDist: 12,
   farmFallowYears: 2,
   fieldsPerHousehold: 8,
-  storageMult: 3,
-  toolsMult: 1.4,
 
   animalDensity: 0.004,
   animalStep: 4,
@@ -265,11 +282,35 @@ export const DEFAULT_CONFIG: SimConfig = {
   warZeal: 0.45,
   fightHit: 0.5,
   fightDamage: 0.11,
-  fightTools: 1.5,
   fightSettle: 0.25,
   fightPatience: 30,
   fleeDist: 10,
   fleeTicks: 40,
+
+  invention: 1,
+  tinkerTicks: 12,
+  tinkerUrge: 0.3,
+  tinkerRestDays: 8,
+  craftTicks: 8,
+  craftReach: 6,
+  craftWood: 0.3,
+  craftWorth: 0.1,
+  craftRetryDays: 12,
+  craftNotable: 5,
+  recipeMaxSize: 15,
+  recipeCap: 12,
+  itemCap: 8,
+  itemLife: 300,
+  dailyWear: 2,
+  stockCap: 3,
+  useCut: 0.6,
+  useHunt: 0.3,
+  useStrike: 1,
+  useDig: 1,
+  useCarry: 0.8,
+  useStore: 2,
+  useWarm: 0.7,
+  useCook: 0.3,
 };
 
 export const ticksPerYear = (c: SimConfig) => c.ticksPerDay * c.daysPerYear;

@@ -10,6 +10,7 @@ import type { Simulation } from '../sim';
 import { G } from '../agents/genome';
 import { addRel, cheb, closeKin, isAdult } from '../agents/relations';
 import { addMem } from '../agents/memory';
+import { U, wear } from './craft';
 
 const MAX_GRUDGES = 6;
 
@@ -166,8 +167,9 @@ export function strike(sim: Simulation, a: Agent, t: Agent): boolean {
   const s = sim.s;
   const cfg = s.cfg;
   if (rnd(s.rng) >= cfg.fightHit) return false;
-  // Bigger people hit harder; a stone tool in the hand makes it worse.
-  t.health -= cfg.fightDamage * (0.6 + 0.8 * a.genes[G.Size]) * (a.know & 4 ? cfg.fightTools : 1);
+  // Bigger people hit harder; whatever they carry that is good for striking makes it worse.
+  t.health -= cfg.fightDamage * (0.6 + 0.8 * a.genes[G.Size]) * (1 + cfg.useStrike * a.bonus[U.Strike]);
+  wear(sim, a, U.Strike);
   t.foe = a.id;
   t.foeTick = s.tick;
   addGrudge(t, a.id, false);

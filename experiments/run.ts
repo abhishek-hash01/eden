@@ -175,7 +175,7 @@ function selection() {
 /** Claim: knowledge changes what the land can carry. Same seeds, with and without the possibility of discovery. */
 function knowledge() {
   console.log(`knowledge: ${SEEDS} seeds x ${YEARS} years, ${SIZE}x${SIZE}`);
-  console.log('seed  discovery   pop(last 20y)  farmers storers toolusers  fields   first farming / storage / tools (year)   lost');
+  console.log('seed  discovery   pop(last 20y)  farmers  fields   first farming (year)   lost');
   for (let k = 0; k < SEEDS; k++) {
     for (const d of [0, opt('discovery', 1)]) {
       const sim = run({ ...base(SEED0 + k), discovery: d }, YEARS, flag('verbose') ? (s, y) => {
@@ -183,11 +183,11 @@ function knowledge() {
         if (y % 10 === 0) console.log(`   y${pad(y, 4)} pop ${pad(h.pop, 5)} know ${h.know.join('/')} fields ${h.fields} starved ${h.starved}`);
       } : undefined);
       const tpy = ticksPerYear(sim.s.cfg);
-      const first = ['farming', 'storage', 'tools'].map((key) => { const e = sim.s.events.find((v) => v.type === 'discovery' && v.s === key); return e ? String(Math.floor(e.t / tpy) + 1) : '-'; });
+      const first = ['farming'].map((key) => { const e = sim.s.events.find((v) => v.type === 'discovery' && v.s === key); return e ? String(Math.floor(e.t / tpy) + 1) : '-'; });
       const lost = sim.s.events.filter((v) => v.type === 'lost').length;
       const h = sim.s.history;
       const last = h[h.length - 1];
-      console.log(`${pad(SEED0 + k, 4)} ${pad(d ? 'on' : 'off', 10)} ${pad(mean(h.slice(-20).map((v) => v.pop)).toFixed(0), 15)} ${pad(last.know[0], 8)} ${pad(last.know[1], 7)} ${pad(last.know[2], 9)} ${pad(last.fields, 7)}   ${pad(first.join(' / '), 22)} ${pad(lost, 20)}`);
+      console.log(`${pad(SEED0 + k, 4)} ${pad(d ? 'on' : 'off', 10)} ${pad(mean(h.slice(-20).map((v) => v.pop)).toFixed(0), 15)} ${pad(last.know[0], 8)} ${pad(last.fields, 7)}   ${pad(first.join(' / '), 20)} ${pad(lost, 6)}`);
     }
   }
 }
@@ -227,5 +227,39 @@ function conflict() {
   console.log(`survived: ${alive}/${SEEDS}`);
 }
 
-const table: Record<string, () => void> = { viability, genes, deaths, capacity, settlements, selection, knowledge, conflict };
+/** What do people come to make, with no list of inventions anywhere in the code? */
+function invention() {
+  const size = opt('size', 256);
+  const rate = opt('invention', 1);
+  console.log(`invention: ${SEEDS} seeds x ${YEARS} years, ${size}x${size}, urge x${rate}`);
+  const USES = ['cut', 'hunt', 'strike', 'dig', 'carry', 'store', 'warm', 'cook'];
+  let alive = 0;
+  for (let k = 0; k < SEEDS; k++) {
+    const seed = SEED0 + k;
+    let attempts = 0, inventions = 0, crafted = 0;
+    const t0 = performance.now();
+    const sim = run({ seed, width: size, height: size, invention: rate }, YEARS, (s, y) => {
+      const h = s.s.history[s.s.history.length - 1];
+      attempts += h.attempts; inventions += h.inventions; crafted += h.crafted;
+      if (flag('verbose') && y % 10 === 0) console.log(`   y${pad(y, 4)} pop ${pad(h.pop, 5)} tried ${pad(h.attempts, 5)} new ${pad(h.inventions, 3)} made ${pad(h.crafted, 4)} known ${pad(h.recipes, 3)}  mean ${h.meanUse.map((v) => v.toFixed(2)).join(' ')}`);
+    });
+    const s = sim.s;
+    const tpy = ticksPerYear(s.cfg);
+    const h = s.history[s.history.length - 1];
+    const pop = s.agents.length;
+    if (pop > 0) alive++;
+    const ms = (performance.now() - t0) / Math.max(1, s.history.length);
+    console.log(`seed ${seed}: pop ${pop}, ${attempts} attempts, ${inventions} kept as new, ${crafted} made from memory, ${h.recipes} ways of making things known at the end (${s.recipes.length} ever), ${ms.toFixed(0)} ms/yr`);
+    console.log(`   best held at the end:  ${USES.map((u, i) => `${u} ${h.maxUse[i].toFixed(2)}`).join('  ')}`);
+    console.log(`   mean over the living:  ${USES.map((u, i) => `${u} ${h.meanUse[i].toFixed(2)}`).join('  ')}`);
+    const first = (test: (code: string) => boolean) => { const r = s.recipes.find((v) => test(v.code)); return r ? `year ${Math.floor(r.t / tpy) + 1}` : 'never'; };
+    console.log(`   first: edge worked on stone ${first((c) => c.includes('S(s,'))} | something hafted ${first((c) => c.includes('B('))} | something woven ${first((c) => c.includes('W('))} | clay fired ${first((c) => c.includes('H(M(c)') || c.includes('H(c'))} | metal smelted ${first((c) => c.includes('H(o'))} | metal worked ${first((c) => c.includes('S(H(o'))}`);
+    for (const r of s.recipes.filter((v) => v.knowers > 0).sort((a, b) => b.knowers - a.knowers).slice(0, opt('top', 12))) {
+      console.log(`   ${pad(r.knowers, 5)} know  ${r.name}  [${r.code}]  ${USES[r.use]} ${r.val.toFixed(2)}, first made year ${Math.floor(r.t / tpy) + 1} by ${r.byName}, ${r.made} made`);
+    }
+  }
+  console.log(`survived: ${alive}/${SEEDS}`);
+}
+
+const table: Record<string, () => void> = { invention,  viability, genes, deaths, capacity, settlements, selection, knowledge, conflict };
 (table[name] ?? viability)();

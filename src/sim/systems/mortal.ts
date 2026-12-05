@@ -5,9 +5,10 @@ import { Biome, MOVE_COST } from '../world/world';
 import { canSow } from './farming';
 import { findPrey } from './animals';
 import { findFoe } from './conflict';
+import { wantToMake } from './craft';
 import { isAdult } from '../agents/relations';
 
-export type MortalDo = 'move' | 'gather' | 'drink' | 'rest' | 'eat' | 'talk' | 'mate' | 'build' | 'store' | 'sow' | 'hunt' | 'attack' | 'steal';
+export type MortalDo = 'move' | 'gather' | 'drink' | 'rest' | 'eat' | 'talk' | 'mate' | 'build' | 'store' | 'sow' | 'hunt' | 'attack' | 'steal' | 'tinker' | 'make';
 
 /**
  * Mortal Mode. The player replaces the utility brain as the source of decisions for one person;
@@ -108,6 +109,14 @@ export function mortalAct(sim: Simulation, what: MortalDo, dx = 0, dy = 0) {
       const st = world.struct[here] >= 0 ? sim.structById.get(world.struct[here]) : undefined;
       const home = a.home >= 0 ? sim.structById.get(a.home) : undefined;
       if (s.cfg.conflict > 0 && st && st.id !== a.home && st.food >= 0.5 && !(home && home.settlement >= 0 && home.settlement === st.settlement)) setHere(Act.Raid, st.id);
+      break;
+    }
+    case 'tinker':
+      if (s.cfg.invention > 0 && isAdult(s.cfg, a, s.tick)) setHere(Act.Tinker);
+      break;
+    case 'make': {
+      const id = s.cfg.invention > 0 ? wantToMake(sim, a) : -1;
+      if (id >= 0) setHere(Act.Craft, id);
       break;
     }
     case 'store':

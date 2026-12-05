@@ -2,7 +2,8 @@ import { ACT_COUNT, Act, Agent } from '../core/state';
 import { rnd, rint } from '../core/rng';
 import { Biome, NO_WATER } from '../world/world';
 import type { Simulation } from '../sim';
-import { G, carryOf, maturityYears, sightOf } from './genome';
+import { G, maturityYears, sightOf } from './genome';
+import { U, carryCap, wantToMake } from '../systems/craft';
 import { ageYears, canConceive, cheb, closeKin, eligible, getRel } from './relations';
 import { pickHutSite, storeCap } from '../systems/structures';
 import { fieldNeed, findField } from '../systems/farming';
@@ -137,7 +138,7 @@ export function decide(sim: Simulation, a: Agent) {
   const dH = 1 - a.full, dT = 1 - a.water, dE = 1 - a.energy;
   const uH = dH * (caut + (1 - caut) * dH);
   const uT = dT * (caut + (1 - caut) * dT);
-  const carry = carryOf(cfg, g) * (isChild ? 0.4 : 1);
+  const carry = carryCap(cfg, a) * (isChild ? 0.4 : 1);
   const home = a.home >= 0 ? sim.structById.get(a.home) : undefined;
   const carer = isChild ? sim.carerOf(a) : undefined;
   const comfort = Math.min(a.full, a.water);
@@ -180,7 +181,7 @@ export function decide(sim: Simulation, a: Agent) {
   let prey: Animal | undefined;
   if (!isChild && foodWant > 0.05 && s.animals.length > 0 && a.invFood < carry - 1) {
     prey = findPrey(sim, a.x, a.y, sight + 3);
-    if (prey) sc[Act.Hunt] = (foodWant * (0.65 + 0.5 * g[G.Speed] + (a.know & 4 ? 0.25 : 0))) / (1 + 0.025 * cheb(a.x, a.y, prey.x, prey.y));
+    if (prey) sc[Act.Hunt] = (foodWant * (0.65 + 0.5 * g[G.Speed] + 0.5 * a.bonus[U.Hunt])) / (1 + 0.025 * cheb(a.x, a.y, prey.x, prey.y));
   }
 
   // --- rest ---
@@ -257,6 +258,17 @@ export function decide(sim: Simulation, a: Agent) {
     }
   }
 
+  // --- making things: in idle hours, by daylight, when fed and watered ---
+  let makeId = -1;
+  if (cfg.invention > 0 && adult && comfort > 0.5 && !night) {
+    if (tick >= a.craftAt && a.rec.length > 0) {
+      makeId = wantToMake(sim, a);
+      if (makeId >= 0) sc[Act.Craft] = (0.2 + 0.3 * g[G.Industry]) * comfort;
+      else if (makeId === -2) a.craftAt = tick + cfg.ticksPerDay; // what it takes is not within reach: look again tomorrow, somewhere else
+    }
+    if (tick >= a.tinkerAt) sc[Act.Tinker] = (cfg.tinkerUrge + 0.3 * g[G.Industry]) * comfort;
+  }
+
   // --- movement ---
   if (isChild && carer) {
     const d = cheb(a.x, a.y, carer.x, carer.y);
@@ -279,7 +291,8 @@ export function decide(sim: Simulation, a: Agent) {
 
   // Keep going if the same long-running action is still valid.
   if (best === a.act) {
-    if (best === Act.Sleep || best === Act.Build || best === Act.Migrate || best === Act.Deposit || best === Act.Drink || best === Act.Wander || best === Act.Sow || best === Act.Pray) return;
+    if (best === Act.Sleep || best === Act.Build || best === Act.Migrate || best === Act.Deposit || best === Act.Drink || best === Act.Wander || best === Act.Sow || best === Act.Pray || best === Act.Tinker) return;
+    if (best === Act.Craft && a.targetId === makeId) return;
     if (best === Act.Forage && world.food[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.GatherWood && world.wood[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.Hunt && sim.animalById.has(a.targetId)) return;
@@ -338,6 +351,12 @@ export function decide(sim: Simulation, a: Agent) {
       break;
     case Act.Follow:
       setAction(sim, a, Act.Follow, carer!.y * W + carer!.x, carer!.id, 600);
+      break;
+    case Act.Tinker:
+      a.act = Act.Tinker; a.path = []; a.targetId = -1; a.work = 0;
+      break;
+    case Act.Craft:
+      a.act = Act.Craft; a.path = []; a.targetId = makeId; a.work = 0;
       break;
     case Act.Raid:
       setAction(sim, a, Act.Raid, loot!.y * W + loot!.x, loot!.id, 1200);

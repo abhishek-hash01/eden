@@ -24,14 +24,37 @@ export const enum Act {
   Raid = 18,
   Fight = 19,
   Flee = 20,
+  Tinker = 21,
+  Craft = 22,
 }
-export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting', 'Praying', 'Stealing food', 'Fighting', 'Fleeing'];
-export const ACT_COUNT = 21;
+export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting', 'Praying', 'Stealing food', 'Fighting', 'Fleeing', 'Trying to make something', 'Making something'];
+export const ACT_COUNT = 23;
 
 export interface Relation { id: number; a: number } // affinity -1..1
 export interface Memory { t: number; k: string; id?: number; s?: string }
 /** Someone who has wronged this person. b = 1 when they killed one of this person's family. */
 export interface Grudge { id: number; b: 0 | 1 }
+/** A made thing someone carries. */
+export interface Item {
+  r: number; // recipe id
+  u: number[]; // what this particular one is good for (see systems/craft.ts), from the materials it was made of
+  w: number; // uses left before it breaks
+}
+/** A way of making something that someone, at some time, found worth keeping. Never written by hand: see systems/craft.ts. */
+export interface Recipe {
+  id: number;
+  code: string; // the tree of operations and raw materials
+  name: string; // rendered from the tree and what it turned out to be good for
+  how: string;
+  t: number; // tick first made
+  by: number;
+  byName: string;
+  knowers: number; // living people who know how to make it
+  made: number; // how many have ever been made
+  use: number; // what it is best at
+  val: number;
+  u: number[]; // its uses as first made
+}
 /** Bad blood between two settlements (a < b). */
 export interface Feud {
   a: number;
@@ -92,6 +115,12 @@ export interface Agent {
   grudge: Grudge[]; // people who robbed or struck them, or killed their kin
   foe: number; // id of whoever last struck them, -1 if no one
   foeTick: number;
+  rec: number[]; // recipe ids this person knows how to make
+  items: Item[]; // made things they carry
+  stock: number[]; // bone, hide, sinew kept from animals they killed
+  bonus: number[]; // best of their items at each use (derived from items)
+  tinkerAt: number; // tick before which they will not try anything new
+  craftAt: number; // tick before which they will not try again to make what they failed to make
 }
 
 /** A wild grazing animal. */
@@ -174,6 +203,12 @@ export interface YearStats {
   raids: number;
   killed: number;
   wars: number; // wars under way at the end of the year
+  recipes: number; // ways of making things that at least one living person knows
+  inventions: number; // new ones this year
+  attempts: number; // things tried this year, most of which came to nothing
+  crafted: number; // known things made this year
+  meanUse: number[]; // mean over living adults of their best item at each use
+  maxUse: number[];
 }
 
 export interface Counters {
@@ -205,6 +240,10 @@ export interface Counters {
   faithMark: number; // bitmask: 1 = belief exists, 2 = half the world believes
   raids: number; // thefts from other people's huts this year
   killed: number; // people killed by people this year
+  attempts: number; // things people tried to make this year
+  inventions: number; // of which were new and worth keeping
+  crafted: number; // known things made this year
+  bestUse: number[]; // the best thing ever made in this world at each use
 }
 
 export interface SimState {
@@ -218,6 +257,7 @@ export interface SimState {
   animals: Animal[];
   settlements: Settlement[];
   feuds: Feud[];
+  recipes: Recipe[];
   events: SimEvent[];
   history: YearStats[];
   c: Counters;

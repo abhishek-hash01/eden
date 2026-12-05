@@ -35,7 +35,7 @@ export function findField(sim: Simulation, a: Agent, home: Structure): number {
       if (v > bv) { bv = v; best = j; }
     }
   }
-  const want = s.cfg.fieldsPerHousehold * (0.5 + a.genes[G.Industry]);
+  const want = s.cfg.fieldsPerHousehold * (0.5 + a.genes[G.Industry]) * (1 + s.cfg.useDig * a.bonus[3]); // U.Dig: a better digging tool works more land
   fieldNeed = fields >= want ? 0 : (want - fields) / want;
   return fieldNeed > 0 ? best : -1;
 }

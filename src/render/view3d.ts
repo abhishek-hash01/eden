@@ -7,6 +7,7 @@ import { Biome } from '../sim/world/world';
 import { AGENT_STRIDE } from '../worker/protocol';
 import type { Renderer } from './renderer';
 import { PALETTE, TS } from './terrain';
+import { pixelRatio } from './dpr';
 import { TRIBE, tribeIndex } from './sprites';
 
 type V3 = [number, number, number];
@@ -181,7 +182,7 @@ export class View3D {
   }
 
   resize() {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     for (const c of [this.canvas, this.overlay]) {
       c.width = Math.max(1, Math.floor(c.clientWidth * dpr));
       c.height = Math.max(1, Math.floor(c.clientHeight * dpr));
@@ -405,7 +406,7 @@ export class View3D {
 
   /** The tile under a screen position: walk the view ray until it meets the ground or the sea. */
   screenToTile(sx: number, sy: number): [number, number] {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     const W = this.canvas.width, H = this.canvas.height;
     const nx = ((sx * dpr) / W) * 2 - 1, ny = 1 - ((sy * dpr) / H) * 2;
     const th = Math.tan(FOVY / 2);
@@ -424,7 +425,7 @@ export class View3D {
 
   /** The person drawn closest to a screen position, or -1. */
   pickAt(sx: number, sy: number): number {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     const px = sx * dpr, py = sy * dpr;
     const a = this.host.agents;
     let best = -1;
@@ -444,7 +445,7 @@ export class View3D {
 
   pan(dx: number, dy: number) {
     const h = this.host;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     const k = dpr / h.cam.zoom; // world pixels per screen pixel at the point being looked at
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw), rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
     const f = (dy * k) / Math.max(0.3, Math.sin(this.pitch));
@@ -506,7 +507,7 @@ export class View3D {
     const gl = this.gl;
     const v = h.view;
     h.time += dt;
-    if (this.canvas.width !== Math.floor(this.canvas.clientWidth * (window.devicePixelRatio || 1))) this.resize();
+    if (this.canvas.width !== Math.floor(this.canvas.clientWidth * (pixelRatio()))) this.resize();
     const W = this.canvas.width, H = this.canvas.height;
     this.lighting();
     gl.viewport(0, 0, W, H);
@@ -620,7 +621,7 @@ export class View3D {
   private drawOverlay(dt: number, marks: { x: number; y: number; z: number; flags: number; sel: boolean }[], grow: number) {
     const h = this.host;
     const o = this.octx;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     // Marks over heads: sick (green), waiting on a prayer (gold); a ring under the selected person.
     for (const m of marks) {
       if (m.sel) { o.strokeStyle = 'rgba(255,240,170,0.95)'; o.lineWidth = 2 * dpr; if (this.ring(m.x, m.z, 0.55 * grow)) o.stroke(); }

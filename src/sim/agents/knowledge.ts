@@ -8,12 +8,13 @@ import { ageYears } from './relations';
 /**
  * Knowledge lives in people's heads and nowhere else: a bit per person. It is discovered by chance while
  * doing the related work, passed on in conversation and from parent to child, and it is gone when the
- * last person who holds it dies.
+ * last person who holds it dies. Only farming is an idea of this kind. Tools, containers, clothing and
+ * everything else people make are not listed anywhere: see systems/craft.ts.
  */
-export const enum K { Farming = 0, Storage = 1, Tools = 2 }
-export const K_COUNT = 3;
-export const K_KEYS = ['farming', 'storage', 'tools'];
-export const K_NAMES = ['Farming', 'Food storage', 'Stone tools'];
+export const enum K { Farming = 0 }
+export const K_COUNT = 1;
+export const K_KEYS = ['farming'];
+export const K_NAMES = ['Farming'];
 
 export const knows = (a: Agent, k: K) => ((a.know >> k) & 1) === 1;
 
@@ -33,7 +34,7 @@ export function learn(sim: Simulation, a: Agent, k: K, from?: Agent) {
 export function tryDiscover(sim: Simulation, a: Agent, k: K) {
   if (knows(a, k)) return;
   const cfg = sim.s.cfg;
-  const p = cfg.discovery * (k === K.Farming ? cfg.discoverFarming : k === K.Storage ? cfg.discoverStorage : cfg.discoverTools) * (0.5 + a.genes[G.Percept]);
+  const p = cfg.discovery * cfg.discoverFarming * (0.5 + a.genes[G.Percept]);
   if (p > 0 && rnd(sim.s.rng) < p) learn(sim, a, k);
 }
 

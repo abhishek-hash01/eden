@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { Game, SPEED_LABELS, TOOLS } from '../game';
+import { Game, SPEED_LABELS, TOOLS, aThing } from '../game';
 import { DEFAULT_CONFIG, SEASON_NAMES, SimConfig } from '../sim/core/config';
 import { ACT_NAMES } from '../sim/core/state';
 import { GENE_NAMES } from '../sim/agents/genome';
@@ -41,7 +41,7 @@ const MIRACLE: Record<string, string> = {
   spawn: 'Saw people step out of nothing', herd: 'Saw animals appear from empty air', drought: 'Saw the rains fail for no reason', meteor: 'Saw a star fall and the earth burn', smite: 'Saw lightning fall from a clear sky', bless: 'Saw barren land turn green', rain: 'Saw rain come from nowhere',
   heal: 'Saw the sick made whole by no hand', raise: 'Saw the earth rise', lower: 'Saw the land sink into the sea',
 };
-const KNOW: Record<string, string> = { farming: 'farming', storage: 'how to store food', tools: 'toolmaking' };
+const KNOW: Record<string, string> = { farming: 'farming' };
 function memoryText(m: InspectData['memories'][number]): string {
   switch (m.k) {
     case 'bond': return `Became partners with ${m.who}`;
@@ -57,19 +57,26 @@ function memoryText(m: InspectData['memories'][number]): string {
     case 'unanswered': return 'Prayed, and nothing came';
     case 'discovered': return `Discovered ${KNOW[m.s] ?? m.s}, unaided`;
     case 'learned': return `Learned ${KNOW[m.s] ?? m.s} from ${m.who}`;
+    case 'invented': return `Worked out how to make ${aThing(m.s)}`;
+    case 'shown': return `${m.who || 'Someone'} showed them how to make ${aThing(m.s)}`;
+    case 'broke': return m.s ? `Their ${m.s} wore out` : 'Something they had made wore out';
+    case 'stole': return 'Stole food from a hut';
+    case 'robbed': return m.who ? `Saw ${m.who} steal from their home` : 'Found their store robbed';
+    case 'killed': return `Killed ${m.who || 'someone'}`;
+    case 'wronged': return `${m.who || 'Someone'} killed one of their family`;
   }
   return m.k;
 }
 
-const KNOW_SHORT = ['Farming', 'Storage', 'Tools'];
+const KNOW_SHORT = ['Farming'];
 
-type Tab = 'life' | 'mind' | 'memory' | 'family' | 'genes';
+type Tab = 'life' | 'mind' | 'craft' | 'memory' | 'family' | 'genes';
 
 function Inspector({ game, d }: { game: Game; d: InspectData }) {
   const [tabRaw, setTab] = useState<Tab>('life');
   const [editGenes, setEditGenes] = useState(false);
-  const tab: Tab = !d.alive && (tabRaw === 'life' || tabRaw === 'mind' || tabRaw === 'memory') ? 'family' : tabRaw;
-  const tabs: Tab[] = d.alive ? ['life', 'mind', 'memory', 'family', 'genes'] : ['family', 'genes'];
+  const tab: Tab = !d.alive && (tabRaw === 'life' || tabRaw === 'mind' || tabRaw === 'memory' || tabRaw === 'craft') ? 'family' : tabRaw;
+  const tabs: Tab[] = d.alive ? ['life', 'mind', 'craft', 'memory', 'family', 'genes'] : ['family', 'genes'];
   const stage = d.age < 2 ? 'Infant' : d.age < 9 ? 'Child' : d.age < d.maturity ? 'Youth' : d.age < 50 ? 'Adult' : 'Elder';
   const scores = d.scores.map((v, i) => ({ v, i })).filter((s) => s.v > 0.01).sort((a, b) => b.v - a.v).slice(0, 7);
   const top = scores.length ? scores[0].v : 1;
@@ -143,6 +150,28 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
           <div class="kv"><span>Building skill</span><span>{Math.round(d.skillBuild * 100)}%</span></div>
         </div>
       )}
+      {tab === 'craft' && (
+        <div class="tab-body">
+          <div class="muted small">What this person has made and carries, and what they know how to make. The program holds no list of inventions: each of these was worked out by someone trying materials together, and passed on.</div>
+          <div class="sub">Carries</div>
+          {d.items.length === 0 && <div class="muted">Nothing they have made.</div>}
+          {d.items.map((it) => (
+            <div class="made">
+              <div class="made-row"><span>{it.name}</span><span class="muted nowrap">{it.use} {it.v.toFixed(2)}</span></div>
+              <div class="muted how">{it.how}</div>
+            </div>
+          ))}
+          {d.stock && <div class="kv"><span>Kept from kills</span><span>{d.stock}</span></div>}
+          <div class="sub">Knows how to make</div>
+          {d.recipes.length === 0 && <div class="muted">Nothing yet.</div>}
+          {d.recipes.map((r) => (
+            <div class="made">
+              <div class="made-row"><span>{r.name}</span><span class="muted nowrap">{r.knowers} know</span></div>
+              <div class="muted how">{r.how} · first made by {r.by}, {yearText(r.year)}</div>
+            </div>
+          ))}
+        </div>
+      )}
       {tab === 'memory' && (
         <div class="tab-body">
           <div class="muted small">What this person has lived through, most recent first.</div>
@@ -191,7 +220,7 @@ function MortalBar({ game, d }: { game: Game; d: InspectData }) {
   const gather = c.tileFood >= 0.05 ? `Gather food (${c.tileFood.toFixed(1)} here)` : c.tileWood >= 0.3 ? `Cut wood (${d.invWood.toFixed(0)}/${c.woodCost})` : 'Nothing to gather';
   return (
     <div class="panel mortal">
-      <div class="mortal-title">You walk the earth as <b>{d.name}</b> <span class="muted">· WASD to walk · you hunger, thirst and tire as they do</span></div>
+      <div class="mortal-title">You walk the earth as <b>{d.name}</b> <span class="muted">· <span class="no-touch">WASD to walk · </span>you hunger, thirst and tire as they do</span></div>
       <div class="mortal-actions">
         <Btn k="E" on={c.tileFood >= 0.05 || c.tileWood >= 0.3} act={() => game.mortal('gather')}>{gather}</Btn>
         <Btn k="F" on={d.invFood > 0.05} act={() => game.mortal('eat')}>Eat ({d.invFood.toFixed(1)} carried)</Btn>
@@ -205,6 +234,8 @@ function MortalBar({ game, d }: { game: Game; d: InspectData }) {
         {c.foe !== '' && <Btn k="K" on act={() => game.mortal('attack')}>Attack {c.foe}</Btn>}
         {c.loot && <Btn k="Z" on act={() => game.mortal('steal')}>Steal food from this hut</Btn>}
         {c.farmer && <Btn k="C" on={c.canSow} act={() => game.mortal('sow')}>{c.field ? 'Already a field' : 'Sow a field (1 food)'}</Btn>}
+        {c.inventing && <Btn k="M" on act={() => game.mortal('tinker')}>Try to make something</Btn>}
+        {c.make !== '' && <Btn k="N" on act={() => game.mortal('make')}>Make {aThing(c.make)}</Btn>}
         <button class="mbtn leave" onClick={() => game.release()}><span class="key">Esc</span>Return to the heavens</button>
       </div>
     </div>
@@ -219,7 +250,7 @@ function Chronicle({ game, onClose }: { game: Game; onClose: () => void }) {
     <div class="panel chronicle">
       <div class="panel-head">
         <span class="panel-title">Chronicle</span>
-        <label class="muted"><input type="checkbox" checked={all} onChange={(e) => setAll((e.target as HTMLInputElement).checked)} /> every birth and death</label>
+        <label class="muted"><input type="checkbox" checked={all} onChange={(e) => setAll((e.target as HTMLInputElement).checked)} /> everyday events</label>
         <button class="x" onClick={onClose}>×</button>
       </div>
       <div class="chron-body">
@@ -313,37 +344,129 @@ function NewWorld({ game, onClose }: { game: Game; onClose: () => void }) {
   );
 }
 
+/** The on-screen walking pad for Mortal Mode on touch screens. */
+function Dpad({ game }: { game: Game }) {
+  useEffect(() => () => game.holdPad(0, 0), [game]);
+  const B = ({ dx, dy, cls, children }: { dx: number; dy: number; cls: string; children: ComponentChildren }) => (
+    <button class={`pad ${cls}`} aria-label={cls}
+      onPointerDown={(e) => { e.preventDefault(); game.holdPad(dx, dy); }} onPointerUp={() => game.holdPad(0, 0)} onPointerLeave={() => game.holdPad(0, 0)}
+      onPointerCancel={() => game.holdPad(0, 0)} onContextMenu={(e) => e.preventDefault()}>{children}</button>
+  );
+  return (
+    <div class="dpad">
+      <B dx={0} dy={-1} cls="up">▲</B><B dx={-1} dy={0} cls="left">◀</B><B dx={1} dy={0} cls="right">▶</B><B dx={0} dy={1} cls="down">▼</B>
+    </div>
+  );
+}
+
+/** Counts of what is really in the world right now. Shown beside the powers on wide screens, as a sheet on small ones. */
+function WorldInfo({ game }: { game: Game }) {
+  const s = game.stats;
+  if (!s) return null;
+  return (
+    <>
+      {(s.believers > 0 || s.praying > 0) && (
+        <div class="knowbox" title="Belief begins only when people see a miracle. It spreads when they talk and fades when prayers go unanswered.">
+          <div class="knowhead">Belief</div>
+          <div class="kv"><span>Believers</span><span>{s.believers} <span class="muted">of {s.pop}</span></span></div>
+          {s.praying > 0 && <div class="kv click" onClick={() => game.showPrayer()}><span class="gold">Prayers waiting</span><span class="gold">{s.praying} ▸</span></div>}
+        </div>
+      )}
+      {(s.wars.length > 0 || s.raids > 0 || s.killed > 0) && (
+        <div class="knowbox" title="Thefts, killings and wars that have actually happened. A war is two settlements whose people attack each other on sight; it ends when tempers cool or one side is gone.">
+          <div class="knowhead">Conflict</div>
+          {s.wars.map((w) => (
+            <div class="kv click" onClick={() => game.showSettlement(w.a)}><span class="rival">{w.an} ⚔ {w.bn}</span><span class="rival nowrap">{w.dead} dead</span></div>
+          ))}
+          <div class="kv"><span>Thefts this year</span><span>{s.raids}</span></div>
+          <div class="kv"><span>Killed this year</span><span class={s.killed > 0 ? 'rival' : ''}>{s.killed}</span></div>
+        </div>
+      )}
+      {s.sick > 0 && (
+        <div class="knowbox">
+          <div class="knowhead">Sickness</div>
+          <div class="kv"><span>Sick now</span><span class="rival">{s.sick} <span class="muted">of {s.pop}</span></span></div>
+        </div>
+      )}
+      {(s.animals > 0 || s.hunted > 0) && (
+        <div class="knowbox">
+          <div class="knowhead">The wild</div>
+          <div class="kv"><span>Grazing animals</span><span>{s.animals}</span></div>
+          <div class="kv"><span>Hunted this year</span><span>{s.hunted}</span></div>
+        </div>
+      )}
+      {(s.craft.known > 0 || s.craft.tried > 0) && (
+        <div class="knowbox" title="Things people have worked out how to make by trying materials together. The program holds no list of inventions: each was found by someone, is passed on by showing, and is lost if everyone who knows it dies.">
+          <div class="knowhead">What people make</div>
+          {s.craft.top.map((r) => (
+            <div class="made-row" title={`${r.how}. Best for ${r.use}.`}><span>{r.name}</span><span class="muted nowrap">{r.knowers}</span></div>
+          ))}
+          <div class="kv"><span>Ways known</span><span>{s.craft.known} <span class="muted">of {s.craft.ever} ever</span></span></div>
+          <div class="kv"><span>Tried this year</span><span>{s.craft.tried}{s.craft.found > 0 ? <span class="gold"> · {s.craft.found} new</span> : null}</span></div>
+        </div>
+      )}
+      {(s.fields > 0 || s.know.some((n) => n > 0)) && (
+        <div class="knowbox" title="Living people who know how to farm. It exists only in their heads: if they all die, it is gone.">
+          <div class="knowhead">What people know</div>
+          {KNOW_SHORT.map((l, k) => s.know[k] > 0 ? <div class="kv"><span>{l}</span><span>{s.know[k]} <span class="muted">of {s.pop}</span></span></div> : null)}
+          {s.fields > 0 && <div class="kv"><span>Sown fields</span><span>{s.fields}</span></div>}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function App({ game }: { game: Game }) {
   useGame(game);
-  const [panel, setPanel] = useState<'' | 'chronicle' | 'timelines' | 'new' | 'settlements'>('');
+  const [panel, setPanel] = useState<'' | 'chronicle' | 'timelines' | 'new' | 'settlements' | 'world'>('');
+  const [menu, setMenu] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
+  // Everything below the top bar is placed from its real height, which changes when it wraps on a narrow screen.
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty('--top', `${Math.round(el.getBoundingClientRect().bottom)}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    window.addEventListener('resize', set);
+    return () => { ro.disconnect(); window.removeEventListener('resize', set); };
+  }, []);
   const s = game.stats;
   const tool = TOOLS.find((t) => t.id === game.tool)!;
   const mortal = game.mortalId >= 0;
   const toggle = (p: typeof panel) => setPanel(panel === p ? '' : p);
+  const turn = (dir: number) => ({
+    onPointerDown: (e: PointerEvent) => { e.preventDefault(); game.holdTurn(dir); }, onPointerUp: () => game.holdTurn(0), onPointerLeave: () => game.holdTurn(0), onPointerCancel: () => game.holdTurn(0),
+  });
   return (
-    <div class="hud">
-      <div class="panel topbar">
+    <div class={`hud${mortal ? ' is-mortal' : ''}`}>
+      <div class="panel topbar" ref={bar}>
         <div class="title">EDEN</div>
         {s && (
           <>
             <div class="stat"><b>Year {s.year + 1}</b><span>{SEASON_NAMES[s.season]}, day {s.day + 1}</span></div>
             <div class="stat"><b>{s.pop}</b><span>people</span></div>
             <div class="stat click" onClick={() => toggle('settlements')}><b>{game.settlements.length}</b><span>settlements ▾</span></div>
-            <div class="stat"><b>{s.huts}</b><span>huts</span></div>
+            <div class="stat huts"><b>{s.huts}</b><span>huts</span></div>
           </>
         )}
-        <div class="speeds">
+        <div class="speeds time">
           {SPEED_LABELS.map((l, i) => <button class={game.speed === i ? 'on' : ''} onClick={() => game.setSpeed(i)}>{l}</button>)}
         </div>
         {game.has3d && (
-          <div class="speeds" title="Switch between the 3D view and the flat map (V)">
+          <div class="speeds view" title="Switch between the 3D view and the flat map (V)">
             <button class={game.view3d ? 'on' : ''} onClick={() => game.setView3d(true)}>3D</button>
             <button class={game.view3d ? '' : 'on'} onClick={() => game.setView3d(false)}>Map</button>
+            {game.view3d && <button class="touch-only" aria-label="Turn left" {...turn(-1)}>⟲</button>}
+            {game.view3d && <button class="touch-only" aria-label="Turn right" {...turn(1)}>⟳</button>}
           </div>
         )}
         {s && <div class="tps">{Math.round(s.tps)} ticks/s</div>}
-        <div class="seed">
+        <button class={menu ? 'menu-btn on' : 'menu-btn'} aria-label="Menu" onClick={() => setMenu(!menu)}>☰</button>
+        <div class={menu ? 'seed open' : 'seed'} onClick={() => setMenu(false)}>
           <button class={panel === 'chronicle' ? 'on' : ''} onClick={() => toggle('chronicle')}>Chronicle</button>
+          <button class={panel === 'world' ? 'only-compact on' : 'only-compact'} onClick={() => toggle('world')}>The world now</button>
           <button onClick={() => { game.refreshSaves(); toggle('timelines'); }}>Timelines</button>
           <button onClick={() => toggle('new')}>New world</button>
         </div>
@@ -353,74 +476,48 @@ export function App({ game }: { game: Game }) {
         <div class="panel settlements">
           {game.settlements.length === 0 && <div class="muted">No settlements yet. They appear when people build huts near each other.</div>}
           {game.settlements.slice().sort((a, b) => b.pop - a.pop).map((v) => (
-            <div class="kv click" onClick={() => game.renderer.focusTile(v.x, v.y, Math.max(game.renderer.cam.zoom, 4))}>
+            <div class="kv click" onClick={() => { game.renderer.focusTile(v.x, v.y, Math.max(game.renderer.cam.zoom, 4)); setPanel(''); }}>
               <span class="gold">{v.name}</span><span>{v.pop} people · {v.huts} huts · since Year {Math.floor(v.founded / 480) + 1}</span>
             </div>
           ))}
         </div>
       )}
 
-      {!mortal && (
-        <>
+      {/* On wide screens each of these is placed on its own. On small ones they stack from the bottom of the screen. */}
+      <div class="dock">
+        {panel !== 'chronicle' && (
+          <div class={mortal ? 'ticker raised' : 'ticker'}>
+            {game.ticker.map((l, i) => (
+              <div class={`line ${l.kind}`} style={{ opacity: 0.45 + (0.55 * (i + 1)) / game.ticker.length }}
+                onClick={() => { if (l.x !== undefined && l.y !== undefined) game.renderer.focusTile(l.x, l.y); }}>{l.text}</div>
+            ))}
+          </div>
+        )}
+        {!mortal && <div class={game.tool === 'inspect' ? 'panel hint idle' : 'panel hint'}><b class="only-compact">{tool.name}. </b>{tool.hint}<span class="only-compact"> Tap the map to use it.</span></div>}
+        {panel === 'chronicle' && <Chronicle game={game} onClose={() => setPanel('')} />}
+        {panel === 'world' && (
+          <div class="panel worldinfo">
+            <div class="panel-head"><span class="panel-title">The world now</span><button class="x" onClick={() => setPanel('')}>×</button></div>
+            <WorldInfo game={game} />
+            {s && <div class="kv"><span>Huts</span><span>{s.huts}</span></div>}
+            <div class="kv"><span>Seed</span><span>{game.seed}</span></div>
+          </div>
+        )}
+        {game.inspect && <Inspector game={game} d={game.inspect} />}
+        {mortal && <Dpad game={game} />}
+        {mortal && game.inspect && game.inspect.alive && <MortalBar game={game} d={game.inspect} />}
+        {!mortal && (
           <div class="panel tools">
             {TOOLS.map((t, i) => (
-              <button class={game.tool === t.id ? 'tool on' : 'tool'} title={`${t.name} (${i + 1})`} onClick={() => game.setTool(t.id)}>
+              <button class={game.tool === t.id ? 'tool on' : 'tool'} title={`${t.name} (${i + 1})`} aria-label={t.name} onClick={() => game.setTool(t.id)}>
                 <span class="glyph">{t.glyph}</span><span class="tool-name">{t.name}</span>{i < 10 && <span class="key">{(i + 1) % 10}</span>}
               </button>
             ))}
-            {s && (s.believers > 0 || s.praying > 0) && (
-              <div class="knowbox" title="Belief begins only when people see a miracle. It spreads when they talk and fades when prayers go unanswered.">
-                <div class="knowhead">Belief</div>
-                <div class="kv"><span>Believers</span><span>{s.believers} <span class="muted">of {s.pop}</span></span></div>
-                {s.praying > 0 && <div class="kv click" onClick={() => game.showPrayer()}><span class="gold">Prayers waiting</span><span class="gold">{s.praying} ▸</span></div>}
-              </div>
-            )}
-            {s && (s.wars.length > 0 || s.raids > 0 || s.killed > 0) && (
-              <div class="knowbox" title="Thefts, killings and wars that have actually happened. A war is two settlements whose people attack each other on sight; it ends when tempers cool or one side is gone.">
-                <div class="knowhead">Conflict</div>
-                {s.wars.map((w) => (
-                  <div class="kv click" onClick={() => game.showSettlement(w.a)}><span class="rival">{w.an} ⚔ {w.bn}</span><span class="rival nowrap">{w.dead} dead</span></div>
-                ))}
-                <div class="kv"><span>Thefts this year</span><span>{s.raids}</span></div>
-                <div class="kv"><span>Killed this year</span><span class={s.killed > 0 ? 'rival' : ''}>{s.killed}</span></div>
-              </div>
-            )}
-            {s && s.sick > 0 && (
-              <div class="knowbox">
-                <div class="knowhead">Sickness</div>
-                <div class="kv"><span>Sick now</span><span class="rival">{s.sick} <span class="muted">of {s.pop}</span></span></div>
-              </div>
-            )}
-            {s && (s.animals > 0 || s.hunted > 0) && (
-              <div class="knowbox">
-                <div class="knowhead">The wild</div>
-                <div class="kv"><span>Grazing animals</span><span>{s.animals}</span></div>
-                <div class="kv"><span>Hunted this year</span><span>{s.hunted}</span></div>
-              </div>
-            )}
-            {s && (s.fields > 0 || s.know.some((n) => n > 0)) && (
-              <div class="knowbox" title="Living people who hold each kind of knowledge. It exists only in their heads: if they all die, it is gone.">
-                <div class="knowhead">What people know</div>
-                {KNOW_SHORT.map((l, k) => s.know[k] > 0 ? <div class="kv"><span>{l}</span><span>{s.know[k]} <span class="muted">of {s.pop}</span></span></div> : null)}
-                {s.fields > 0 && <div class="kv"><span>Sown fields</span><span>{s.fields}</span></div>}
-              </div>
-            )}
+            <WorldInfo game={game} />
           </div>
-          <div class="panel hint">{tool.hint}</div>
-        </>
-      )}
+        )}
+      </div>
 
-      {game.inspect && <Inspector game={game} d={game.inspect} />}
-      {mortal && game.inspect && game.inspect.alive && <MortalBar game={game} d={game.inspect} />}
-
-      {panel === 'chronicle' ? <Chronicle game={game} onClose={() => setPanel('')} /> : (
-        <div class={mortal ? 'ticker raised' : 'ticker'}>
-          {game.ticker.map((l, i) => (
-            <div class={`line ${l.kind}`} style={{ opacity: 0.45 + (0.55 * (i + 1)) / game.ticker.length }}
-              onClick={() => { if (l.x !== undefined && l.y !== undefined) game.renderer.focusTile(l.x, l.y); }}>{l.text}</div>
-          ))}
-        </div>
-      )}
       {panel === 'timelines' && <Timelines game={game} onClose={() => setPanel('')} />}
       {panel === 'new' && <NewWorld game={game} onClose={() => setPanel('')} />}
       {game.notice && <div class="notice">{game.notice}</div>}

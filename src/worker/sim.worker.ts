@@ -3,6 +3,7 @@
 import { Simulation } from '../sim/sim';
 import { ticksPerYear } from '../sim/core/config';
 import { seasonOf } from '../sim/systems/vegetation';
+import { U_NAMES } from '../sim/systems/craft';
 import { AGENT_STRIDE, FrameMsg, LayersMsg, SavedMsg, StructView, ToWorker, WorldMsg } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -23,6 +24,9 @@ let forceFrame = false;
 let fresh = false;
 let lastInspect = 0;
 let inspectDirty = false;
+let lastCraft = 0;
+let craftTop: FrameMsg['stats']['craft']['top'] = [];
+let craftKnown = 0;
 
 function postWorld() {
   if (!sim) return;
@@ -81,6 +85,12 @@ function postFrame() {
     const A = s.settlements.find((v) => v.id === f.a), B = s.settlements.find((v) => v.id === f.b);
     if (A && B) wars.push({ a: f.a, b: f.b, an: A.name, bn: B.name, dead: f.dead, year: Math.floor(f.war / ticksPerYear(cfg)) + 1 });
   }
+  if (fresh || now - lastCraft > 1000) {
+    lastCraft = now;
+    const living = s.recipes.filter((r) => r.knowers > 0).sort((a, b) => b.knowers - a.knowers || a.id - b.id);
+    craftKnown = living.length;
+    craftTop = living.slice(0, 6).map((r) => ({ name: r.name, how: r.how, knowers: r.knowers, use: U_NAMES[r.use] }));
+  }
   const msg: FrameMsg = {
     t: 'frame', tick: s.tick, n, agents: buf, animals: abuf, na,
     stats: {
@@ -88,6 +98,7 @@ function postFrame() {
       tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths, seed: cfg.seed,
       know: s.c.knowers.slice(), fields: s.c.fields, animals: s.animals.length, hunted: s.c.hunted, sick: s.c.sick, believers, praying, prayAt,
       raids: s.c.raids, killed: s.c.killed, wars,
+      craft: { known: craftKnown, ever: s.recipes.length, tried: s.c.attempts, found: s.c.inventions, top: craftTop },
     },
     possessed: s.possessed,
     fresh,

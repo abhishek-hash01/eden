@@ -2,7 +2,8 @@ import { Act, Agent } from '../core/state';
 import { rnd } from '../core/rng';
 import { MOVE_COST, NO_WATER } from '../world/world';
 import type { Simulation } from '../sim';
-import { G, carryOf, conceiveChance, extraStepChance, harvestRate } from './genome';
+import { G, conceiveChance, extraStepChance, harvestRate } from './genome';
+import { U, carryCap, craft, mealOf, takeParts, teachRecipe, tinker, wear } from '../systems/craft';
 import { addRel, ageYears, canConceive, cheb, closeKin, eligible, getRel } from './relations';
 import { buildHut, joinHome, storeCap } from '../systems/structures';
 import { canSow } from '../systems/farming';
@@ -57,7 +58,7 @@ function remember(a: Agent, tile: number) {
 }
 
 function eatFromInventory(sim: Simulation, a: Agent) {
-  const mv = sim.s.cfg.mealValue;
+  const mv = mealOf(sim.s.cfg, a);
   const u = Math.min(a.invFood, (1 - a.full) / mv);
   if (u > 0) { a.invFood -= u; a.full = Math.min(1, a.full + u * mv); }
 }
@@ -82,6 +83,10 @@ export function interact(sim: Simulation, a: Agent, b: Agent) {
     teach(sim, a, b, c);
     teach(sim, b, a, c);
   }
+  // ...and of how to make things.
+  const tc = s.cfg.teachChance * (kin > 0 ? 2 : 1);
+  teachRecipe(sim, a, b, tc);
+  teachRecipe(sim, b, a, tc);
   if (eligible(s.cfg, a, b, s.tick) && getRel(a, b.id) >= 0.28 && getRel(b, a.id) >= 0.28) {
     a.partner = b.id;
     b.partner = a.id;
@@ -123,14 +128,15 @@ export function execute(sim: Simulation, a: Agent) {
     case Act.Forage: {
       if (!arrive(sim, a, 0)) break;
       const child = ageYears(cfg, a, s.tick) < cfg.childYears;
-      const carry = carryOf(cfg, a.genes) * (child ? 0.4 : 1);
-      const rate = harvestRate(a.genes) * (child ? 0.5 : 1) * (0.8 + 0.4 * a.skillForage) * (a.know & 4 ? cfg.toolsMult : 1);
+      const carry = carryCap(cfg, a) * (child ? 0.4 : 1);
+      const rate = harvestRate(a.genes) * (child ? 0.5 : 1) * (0.8 + 0.4 * a.skillForage) * (1 + cfg.useCut * a.bonus[U.Cut]);
       const amt = Math.min(world.food[here], rate, carry - a.invFood);
       if (amt > 0) {
         world.food[here] -= amt;
         a.invFood += amt;
         a.skillForage = Math.min(1, a.skillForage + 0.002);
         a.forageFail = 0;
+        wear(sim, a, U.Cut);
         if (world.foodCap[here] >= 1.5 || world.farm[here] !== 0) remember(a, here);
         // A farmer replants as they harvest; anyone else just takes the crop.
         if (world.farm[here] !== 0 && a.know & 1) world.farm[here] = s.tick + 1;
@@ -155,7 +161,7 @@ export function execute(sim: Simulation, a: Agent) {
       done(sim, a);
       break;
     case Act.FetchFood: {
-      const mv = cfg.mealValue;
+      const mv = mealOf(cfg, a);
       if (a.targetId >= 0) {
         const t = sim.byId.get(a.targetId);
         if (!t || !t.alive) { done(sim, a); break; }
@@ -188,8 +194,8 @@ export function execute(sim: Simulation, a: Agent) {
     }
     case Act.GatherWood: {
       if (!arrive(sim, a, 0)) break;
-      const amt = Math.min(world.wood[here], 0.6 * harvestRate(a.genes) * (a.know & 4 ? cfg.toolsMult : 1), cfg.hutWoodCost - a.invWood);
-      if (amt > 0) { world.wood[here] -= amt; a.invWood += amt; tryDiscover(sim, a, K.Tools); }
+      const amt = Math.min(world.wood[here], 0.6 * harvestRate(a.genes) * (1 + cfg.useCut * a.bonus[U.Cut]), cfg.hutWoodCost - a.invWood);
+      if (amt > 0) { world.wood[here] -= amt; a.invWood += amt; wear(sim, a, U.Cut); }
       if (amt <= 0 || a.invWood >= cfg.hutWoodCost - 0.001 || world.wood[here] < 0.3) done(sim, a);
       break;
     }
@@ -236,14 +242,14 @@ export function execute(sim: Simulation, a: Agent) {
       const move = Math.max(0, Math.min(a.invFood - 2, storeCap(sim, home) - home.food));
       home.food += move;
       a.invFood -= move;
-      if (move > 0) tryDiscover(sim, a, K.Storage);
       done(sim, a);
       break;
     }
     case Act.Sow: {
       if (!arrive(sim, a, 0)) break;
       if (!(a.know & 1) || a.invFood < cfg.sowSeed || !canSow(world, cfg, here)) { done(sim, a); break; }
-      if (++a.work >= cfg.sowTicks) {
+      if (++a.work >= cfg.sowTicks / (1 + cfg.useDig * a.bonus[U.Dig])) {
+        wear(sim, a, U.Dig);
         a.invFood -= cfg.sowSeed; // the seed goes into the ground
         world.farm[here] = s.tick + 1;
         s.c.fields++;
@@ -256,12 +262,14 @@ export function execute(sim: Simulation, a: Agent) {
       const t = sim.animalById.get(a.targetId);
       if (!t || ++a.work > cfg.huntPatience) { done(sim, a); break; }
       if (cheb(a.x, a.y, t.x, t.y) <= 1) {
-        if (rnd(s.rng) < cfg.huntBase + 0.3 * a.genes[G.Speed] + (a.know & 4 ? 0.2 : 0)) {
+        wear(sim, a, U.Hunt);
+        if (rnd(s.rng) < cfg.huntBase + 0.3 * a.genes[G.Speed] + cfg.useHunt * a.bonus[U.Hunt]) {
           // The meat is what the animal had put on from grazing; what cannot be carried is left.
           const meat = cfg.meatValue * (0.4 + 0.6 * t.fat);
           killAnimal(sim, t);
           s.c.hunted++;
-          a.invFood += Math.max(0, Math.min(meat, carryOf(cfg, a.genes) - a.invFood));
+          a.invFood += Math.max(0, Math.min(meat, carryCap(cfg, a) - a.invFood));
+          takeParts(sim, a);
           a.forageFail = 0;
           if (!(s.c.firsts & 32)) { s.c.firsts |= 32; s.events.push({ t: s.tick, type: 'first', s: 'hunt', a: a.id, an: a.name, x: a.x, y: a.y }); }
           if (a.full < 0.5) eatFromInventory(sim, a);
@@ -288,7 +296,7 @@ export function execute(sim: Simulation, a: Agent) {
       if (!st || st.id === a.home || st.food < 0.5) { done(sim, a); break; }
       a.tx = st.x; a.ty = st.y;
       if (!arrive(sim, a, 0)) break;
-      const take = Math.max(0, Math.min(st.food, carryOf(cfg, a.genes) - a.invFood));
+      const take = Math.max(0, Math.min(st.food, carryCap(cfg, a) - a.invFood));
       if (take > 0) {
         st.food -= take;
         a.invFood += take;
@@ -312,6 +320,19 @@ export function execute(sim: Simulation, a: Agent) {
     }
     case Act.Flee:
       if (arrive(sim, a, 0)) done(sim, a);
+      break;
+    case Act.Tinker:
+      if (++a.work >= cfg.tinkerTicks) {
+        tinker(sim, a);
+        a.tinkerAt = s.tick + Math.round((cfg.tinkerRestDays * cfg.ticksPerDay) / Math.max(0.01, cfg.invention));
+        done(sim, a);
+      }
+      break;
+    case Act.Craft:
+      if (++a.work >= cfg.craftTicks) {
+        if (!craft(sim, a, a.targetId)) a.craftAt = s.tick + cfg.craftRetryDays * cfg.ticksPerDay; // the materials are not here; try again another day
+        done(sim, a);
+      }
       break;
     case Act.Follow: {
       const t = sim.byId.get(a.targetId);

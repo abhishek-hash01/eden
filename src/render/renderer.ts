@@ -3,6 +3,7 @@ import { AGENT_STRIDE, FrameMsg, LayersMsg, StructView, WorldMsg } from '../work
 import { CHUNK, CPX, TS, WorldView, paintChunk } from './terrain';
 import { HUT, SPR_H, SPR_W, Sprites, TRIBE, buildSprites, tribeIndex } from './sprites';
 import { View3D } from './view3d';
+import { pixelRatio } from './dpr';
 
 interface Chunk { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; dirty: boolean; painted: boolean }
 interface Effect { x: number; y: number; r: number; kind: string; age: number; life: number }
@@ -59,7 +60,7 @@ export class Renderer {
   }
 
   resize() {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     this.canvas.width = Math.floor(this.canvas.clientWidth * dpr);
     this.canvas.height = Math.floor(this.canvas.clientHeight * dpr);
     this.view3d?.resize();
@@ -145,7 +146,7 @@ export class Renderer {
   // ---------- coordinates ----------
   screenToTile(sx: number, sy: number): [number, number] {
     if (this.mode3d && this.view3d) return this.view3d.screenToTile(sx, sy);
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     const z = this.cam.zoom;
     const wx = (sx * dpr - this.canvas.width / 2) / z + this.cam.x;
     const wy = (sy * dpr - this.canvas.height / 2) / z + this.cam.y;
@@ -153,7 +154,7 @@ export class Renderer {
   }
 
   zoomAt(sx: number, sy: number, factor: number) {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     const z0 = this.cam.zoom;
     const z1 = Math.min(14, Math.max(0.3, z0 * factor));
     if (this.mode3d && this.view3d) {
@@ -175,7 +176,7 @@ export class Renderer {
   pan(dxScreen: number, dyScreen: number) {
     this.follow = false;
     if (this.mode3d && this.view3d) { this.view3d.pan(dxScreen, dyScreen); this.clampCam(); return; }
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     this.cam.x -= (dxScreen * dpr) / this.cam.zoom;
     this.cam.y -= (dyScreen * dpr) / this.cam.zoom;
     this.follow = false;
@@ -205,7 +206,7 @@ export class Renderer {
   /** The person under a screen position, or -1. */
   pickAt(sx: number, sy: number): number {
     if (this.mode3d && this.view3d) return this.view3d.pickAt(sx, sy);
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     const z = this.cam.zoom;
     const wx = (sx * dpr - this.canvas.width / 2) / z + this.cam.x;
     const wy = (sy * dpr - this.canvas.height / 2) / z + this.cam.y;
@@ -472,7 +473,7 @@ export class Renderer {
 
     // Settlement names.
     if (this.showLabels && z >= 0.45 && z <= 7) {
-      const fs = Math.round(Math.min(26, Math.max(12, 9 + z * 3)) * (window.devicePixelRatio || 1) * 0.8);
+      const fs = Math.round(Math.min(26, Math.max(12, 9 + z * 3)) * (pixelRatio()) * 0.8);
       ctx.font = `600 ${fs}px "Palatino Linotype", Palatino, Georgia, serif`;
       ctx.textAlign = 'center';
       for (const s of this.settlements) {

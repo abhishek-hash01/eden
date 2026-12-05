@@ -12,6 +12,7 @@ import { K_COUNT, K_NAMES, forget } from './agents/knowledge';
 import { canSow } from './systems/farming';
 import { endSickness } from './systems/plague';
 import { findFoe, hasGrudge, rebuildWars, yearlyFeuds } from './systems/conflict';
+import { M_NAMES, Node, U_COUNT, U_NAMES, forgetRecipes, parse, recomputeBonus, wantToMake } from './systems/craft';
 import { addRel, ageYears, canConceive, cheb } from './agents/relations';
 import { Pathfinder } from './systems/pathfinding';
 import { seasonOf, stepVegetation } from './systems/vegetation';
@@ -64,6 +65,12 @@ export interface InspectData {
   skillForage: number;
   skillBuild: number;
   knows: string[];
+  /** Made things carried: what each is, what it is best for and how good, and how worn (1 = new). */
+  items: { name: string; how: string; use: string; v: number; uses: number[] }[];
+  /** Everything this person knows how to make. */
+  recipes: { id: number; name: string; how: string; knowers: number; by: string; year: number }[];
+  /** Bone, hide and sinew kept from kills. */
+  stock: string;
   /** Living people this person holds a grudge against; blood = they killed one of the family. */
   grudges: { ref: PersonRef; blood: boolean }[];
   faith: number;
@@ -72,7 +79,7 @@ export interface InspectData {
   immune: boolean;
   controlled: boolean;
   /** What the person could do right where they stand (drives the Mortal Mode action bar). */
-  ctx: { canDrink: boolean; tileFood: number; tileWood: number; near: string; partnerNear: boolean; canMate: boolean; canBuild: boolean; atHome: boolean; woodCost: number; canSow: boolean; farmer: boolean; field: boolean; prey: boolean; foe: string; loot: boolean };
+  ctx: { canDrink: boolean; tileFood: number; tileWood: number; near: string; partnerNear: boolean; canMate: boolean; canBuild: boolean; atHome: boolean; woodCost: number; canSow: boolean; farmer: boolean; field: boolean; prey: boolean; foe: string; loot: boolean; make: string; inventing: boolean };
 }
 
 export class Simulation {
@@ -83,6 +90,9 @@ export class Simulation {
   landSize = new Uint32Array(65536);
   animalById = new Map<number, Animal>();
   anyDeadAnimal = false;
+  /** Lookup caches for recipes, rebuilt from state.recipes. */
+  recipeByCode = new Map<string, number>();
+  recipeTree = new Map<number, Node>();
   /** Lookup caches for wars, rebuilt from state.feuds. */
   wars = new Set<number>();
   warring = new Set<number>();
@@ -109,6 +119,17 @@ export class Simulation {
     if (!state.feuds) { state.feuds = []; state.c.raids = 0; state.c.killed = 0; }
     for (const a of state.agents) if (!a.grudge) { a.grudge = []; a.foe = -1; a.foeTick = 0; }
     rebuildWars(this);
+    // Worlds saved before people could make things: the old "storage" and "tools" discoveries no longer exist as ideas.
+    if (!state.recipes) {
+      state.recipes = [];
+      state.c.attempts = 0; state.c.inventions = 0; state.c.crafted = 0; state.c.bestUse = new Array(U_COUNT).fill(0);
+      state.c.knowers = [state.c.knowers[0] ?? 0];
+      state.c.common &= 1;
+    }
+    for (const a of state.agents) if (!a.items) { a.know &= 1; a.rec = []; a.items = []; a.stock = [0, 0, 0]; a.bonus = new Array(U_COUNT).fill(0); a.craftAt = 0; a.tinkerAt = 0; }
+    for (const a of state.agents) if (a.tinkerAt === undefined) a.tinkerAt = 0;
+    for (const r of state.recipes) { this.recipeByCode.set(r.code, r.id); this.recipeTree.set(r.id, parse(r.code)); }
+    for (const a of state.agents) recomputeBonus(a);
     this.pf = new Pathfinder(w * h);
     this.gw = Math.ceil(w / CELL);
     this.gh = Math.ceil(h / CELL);
@@ -134,11 +155,13 @@ export class Simulation {
       animals: [],
       settlements: [],
       feuds: [],
+      recipes: [],
       events: [],
       history: [],
       c: {
         nextAgent: 1, nextStruct: 1, nextSettlement: 1, births: 0, deaths: 0, starved: 0, thirst: 0, oldAge: 0, exposure: 0, other: 0,
-        structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0, knowers: [0, 0, 0], common: 0, fields: 0, nextAnimal: 1, hunted: 0, animalStarved: 0, sick: 0, plagueCases: 0, plagueDead: 0, prayers: 0, answered: 0, faithMark: 0, raids: 0, killed: 0,
+        structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0, knowers: [0], common: 0, fields: 0, nextAnimal: 1, hunted: 0, animalStarved: 0, sick: 0, plagueCases: 0, plagueDead: 0, prayers: 0, answered: 0, faithMark: 0, raids: 0, killed: 0,
+        attempts: 0, inventions: 0, crafted: 0, bestUse: new Array(U_COUNT).fill(0),
       },
       possessed: -1,
     };
@@ -231,6 +254,7 @@ export class Simulation {
       dueTick: -1, pregFather: -1, lastBirth: -1e9,
       act: Act.Idle, tx: o.x, ty: o.y, targetId: -1, path: [], work: 0, moveCd: 0, nextThink: s.tick + 1 + (id % 8),
       forageFail: 0, memFood: [], rel: [], mem: [], scores, controlled: false, skillForage: 0, skillBuild: 0, know: 0, sick: 0, immune: 0, faith: 0, prayed: -1, grudge: [], foe: -1, foeTick: 0,
+      rec: [], items: [], stock: [0, 0, 0], bonus: new Array(U_COUNT).fill(0), craftAt: 0, tinkerAt: 0,
     };
     s.agents.push(a);
     this.byId.set(id, a);
@@ -267,6 +291,7 @@ export class Simulation {
     }
     s.c.deaths++;
     forget(this, a);
+    forgetRecipes(this, a);
     if (cause === 'sickness') s.c.plagueDead++;
     endSickness(this, a, true);
     if (cause === 'starvation') s.c.starved++;
@@ -374,7 +399,9 @@ export class Simulation {
     for (let g = 0; g < GENE_COUNT; g++) mean.push(0);
     let ageSum = 0;
     let believers = 0, faithSum = 0;
+    const meanUse = new Array(U_COUNT).fill(0), maxUse = new Array(U_COUNT).fill(0);
     for (const a of s.agents) {
+      for (let k = 0; k < U_COUNT; k++) { meanUse[k] += a.bonus[k]; if (a.bonus[k] > maxUse[k]) maxUse[k] = a.bonus[k]; }
       faithSum += a.faith;
       if (a.faith >= 0.5) believers++;
       for (let g = 0; g < GENE_COUNT; g++) mean[g] += a.genes[g];
@@ -383,6 +410,7 @@ export class Simulation {
     const pop = s.agents.length;
     const n = Math.max(1, pop);
     for (let g = 0; g < GENE_COUNT; g++) mean[g] /= n;
+    for (let k = 0; k < U_COUNT; k++) meanUse[k] /= n;
     const ys: YearStats = {
       year: Math.floor(s.tick / ticksPerYear(s.cfg)), pop, births: c.births, deaths: c.deaths,
       starved: c.starved, thirst: c.thirst, oldAge: c.oldAge, exposure: c.exposure, other: c.other,
@@ -390,6 +418,7 @@ export class Simulation {
       know: c.knowers.slice(), fields: c.fields, animals: s.animals.length, hunted: c.hunted,
       believers, meanFaith: faithSum / n, prayers: c.prayers, answered: c.answered,
       raids: c.raids, killed: c.killed, wars: this.wars.size,
+      recipes: s.recipes.reduce((m, r) => m + (r.knowers > 0 ? 1 : 0), 0), inventions: c.inventions, attempts: c.attempts, crafted: c.crafted, meanUse, maxUse,
     };
     s.history.push(ys);
     // Chronicle entries derived from the year's real numbers.
@@ -399,12 +428,13 @@ export class Simulation {
     if (c.starved >= Math.max(8, pop * 0.06)) this.ev({ t: s.tick, type: 'famine', n: c.starved });
     if (pop === 0 && c.deaths > 0) this.ev({ t: s.tick, type: 'extinct' });
     for (let k = 0; k < K_COUNT; k++) {
-      if (pop >= 20 && c.knowers[k] * 2 >= pop && !(c.common & (1 << k))) { c.common |= 1 << k; this.ev({ t: s.tick, type: 'common', s: ['farming', 'storage', 'tools'][k], n: c.knowers[k] }); }
+      if (pop >= 20 && c.knowers[k] * 2 >= pop && !(c.common & (1 << k))) { c.common |= 1 << k; this.ev({ t: s.tick, type: 'common', s: 'farming', n: c.knowers[k] }); }
     }
     c.births = c.deaths = c.starved = c.thirst = c.oldAge = c.exposure = c.other = 0;
     c.hunted = c.animalStarved = 0;
     c.prayers = c.answered = 0;
     c.raids = c.killed = 0;
+    c.attempts = c.inventions = c.crafted = 0;
     yearlyFeuds(this);
     // Belief, as counted in living heads this year.
     if (believers > 0 && !(c.faithMark & 1)) { c.faithMark |= 1; this.ev({ t: s.tick, type: 'faith', s: 'rise', n: believers }); }
@@ -479,8 +509,8 @@ export class Simulation {
       return {
         ...base, alive: false, age: (p.died - p.born) / ticksPerYear(cfg), cause: p.cause, x: -1, y: -1, biome: '',
         full: 0, water: 0, energy: 0, health: 0, social: 0, invFood: 0, invWood: 0, act: 0, actName: '', scores: [],
-        pregnantDays: -1, partner: null, relations: [], memories: [], home: null, skillForage: 0, skillBuild: 0, knows: [], grudges: [], faith: 0, praying: false, sickDays: 0, immune: false, controlled: false,
-        ctx: { canDrink: false, tileFood: 0, tileWood: 0, near: '', partnerNear: false, canMate: false, canBuild: false, atHome: false, woodCost: cfg.hutWoodCost, canSow: false, farmer: false, field: false, prey: false, foe: '', loot: false },
+        pregnantDays: -1, partner: null, relations: [], memories: [], home: null, skillForage: 0, skillBuild: 0, knows: [], items: [], recipes: [], stock: '', grudges: [], faith: 0, praying: false, sickDays: 0, immune: false, controlled: false,
+        ctx: { canDrink: false, tileFood: 0, tileWood: 0, near: '', partnerNear: false, canMate: false, canBuild: false, atHome: false, woodCost: cfg.hutWoodCost, canSow: false, farmer: false, field: false, prey: false, foe: '', loot: false, make: '', inventing: false },
       };
     }
     const world = s.world;
@@ -512,6 +542,8 @@ export class Simulation {
     const hutHere = world.struct[here] >= 0 ? this.structById.get(world.struct[here]) : undefined;
     const mine = home ? home.settlement : -1;
     const foeNear = ageYears(cfg, a, s.tick) >= maturityYears(cfg, a.genes) ? findFoe(this, a, 2, mine) : undefined;
+    const adultNow = ageYears(cfg, a, s.tick) >= maturityYears(cfg, a.genes);
+    const makeNow = cfg.invention > 0 && adultNow && a.rec.length > 0 ? wantToMake(this, a) : -1;
     const buildable = (b === Biome.Grass || b === Biome.Forest || b === Biome.Dry || b === Biome.Sand || b === Biome.Tundra) && world.struct[here] === -1;
     return {
       ...base, alive: true, age: ageYears(cfg, a, s.tick), cause: '', x: a.x, y: a.y, biome: BIOME_NAMES[b],
@@ -521,12 +553,16 @@ export class Simulation {
       partner: a.partner >= 0 ? this.ref(a.partner) : null,
       relations, memories,
       home: home ? { id: home.id, food: home.food, settlement: set ? set.name : '' } : null,
-      skillForage: a.skillForage, skillBuild: a.skillBuild, knows: K_NAMES.filter((_, k) => (a.know >> k) & 1), grudges, faith: a.faith, praying: a.prayed >= 0, sickDays: Math.ceil(a.sick / cfg.ticksPerDay), immune: a.sick === 0 && s.tick < a.immune, controlled: a.controlled,
+      skillForage: a.skillForage, skillBuild: a.skillBuild, knows: K_NAMES.filter((_, k) => (a.know >> k) & 1), grudges,
+      items: a.items.map((it) => { const r = s.recipes[it.r]; let b = 0; for (let k = 1; k < U_COUNT; k++) if (it.u[k] > it.u[b]) b = k; return { name: r.name, how: r.how, use: U_NAMES[b], v: it.u[b], uses: it.u.slice() }; }),
+      recipes: a.rec.map((id) => { const r = s.recipes[id]; return { id, name: r.name, how: r.how, knowers: r.knowers, by: r.byName, year: this.year(r.t) }; }),
+      stock: a.stock.map((n, k) => (n > 0 ? `${n} ${M_NAMES[4 + k]}` : '')).filter((v) => v).join(' · '), faith: a.faith, praying: a.prayed >= 0, sickDays: Math.ceil(a.sick / cfg.ticksPerDay), immune: a.sick === 0 && s.tick < a.immune, controlled: a.controlled,
       ctx: {
         canDrink: world.waterDist[here] === 0, tileFood: world.food[here], tileWood: world.wood[here], near, partnerNear,
         canMate: partnerNear && canConceive(cfg, a, partner!, s.tick), canBuild: buildable && a.invWood >= cfg.hutWoodCost,
         atHome: a.home >= 0 && world.struct[here] === a.home, woodCost: cfg.hutWoodCost,
         prey: findPrey(this, a.x, a.y, 3) !== undefined,
+        make: makeNow >= 0 ? s.recipes[makeNow].name : '', inventing: cfg.invention > 0 && adultNow,
         foe: foeNear ? foeNear.name : '',
         loot: cfg.conflict > 0 && hutHere !== undefined && hutHere.id !== a.home && hutHere.food >= 0.5 && !(mine >= 0 && hutHere.settlement === mine),
         farmer: (a.know & 1) === 1, field: world.farm[here] !== 0, canSow: (a.know & 1) === 1 && a.invFood >= cfg.sowSeed && canSow(world, cfg, here),
@@ -575,7 +611,7 @@ export class Simulation {
     for (const a of s.agents) {
       mix(a.id); mix(a.x); mix(a.y); mix(a.act);
       mix(a.full * 1e6); mix(a.water * 1e6); mix(a.energy * 1e6); mix(a.health * 1e6);
-      mix(a.invFood * 1e4); mix(a.partner); mix(a.home); mix(a.know); mix(a.sick); mix(a.faith * 1e6); mix(a.grudge.length); mix(a.foe);
+      mix(a.invFood * 1e4); mix(a.partner); mix(a.home); mix(a.know); mix(a.sick); mix(a.faith * 1e6); mix(a.grudge.length); mix(a.foe); mix(a.items.length); mix(a.rec.length);
     }
     const food = s.world.food;
     let fs = 0;
@@ -587,6 +623,7 @@ export class Simulation {
     for (const f of s.feuds) { mix(f.a); mix(f.b); mix(f.h * 1e6); mix(f.war); mix(f.dead); }
     for (const an of s.animals) { mix(an.x); mix(an.y); mix(an.fat * 1e6); }
     mix(s.people.size);
+    mix(s.recipes.length);
     return h >>> 0;
   }
 }
