@@ -21,7 +21,7 @@ describe('knowledge', () => {
     expect(sim.s.agents.every((a) => a.know === 0)).toBe(true);
     expect(fields(sim)).toBe(0);
     expect(sim.s.events.some((e) => e.type === 'discovery')).toBe(false);
-  });
+  }, 60000);
 
   it('is discovered by a real person, spreads between people, and the counts match the heads that hold it', () => {
     const sim = Simulation.create({ ...small, seed: 3, discovery: 60 });

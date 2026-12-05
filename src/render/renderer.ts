@@ -2,6 +2,7 @@ import type { Settlement } from '../sim/core/state';
 import { AGENT_STRIDE, FrameMsg, LayersMsg, StructView, WorldMsg } from '../worker/protocol';
 import { CHUNK, CPX, TS, WorldView, paintChunk } from './terrain';
 import { HUT, SPR_H, SPR_W, Sprites, TRIBE, buildSprites, tribeIndex } from './sprites';
+import { View3D } from './view3d';
 
 interface Chunk { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; dirty: boolean; painted: boolean }
 interface Effect { x: number; y: number; r: number; kind: string; age: number; life: number }
@@ -23,17 +24,20 @@ export class Renderer {
   private ncy = 0;
   private img: ImageData;
   private sprites: Sprites;
-  private agents: Float32Array = new Float32Array(0);
-  private n = 0;
-  private animals: Float32Array = new Float32Array(0);
-  private na = 0;
-  private apos = new Map<number, { x: number; y: number; tick: number; flip: boolean }>();
-  private pos = new Map<number, { x: number; y: number; tick: number; moving: boolean }>();
-  private frameNo = 0;
-  private structs: StructView[] = [];
-  private structAt = new Map<number, StructView>();
+  // Shared with the 3D view, which draws the same data.
+  agents: Float32Array = new Float32Array(0);
+  n = 0;
+  animals: Float32Array = new Float32Array(0);
+  na = 0;
+  apos = new Map<number, { x: number; y: number; tick: number; flip: boolean }>();
+  pos = new Map<number, { x: number; y: number; tick: number; moving: boolean }>();
+  frameNo = 0;
+  structs: StructView[] = [];
+  structAt = new Map<number, StructView>();
   settlements: Settlement[] = [];
-  private effects: Effect[] = [];
+  effects: Effect[] = [];
+  view3d: View3D | null = null;
+  mode3d = false;
   private tint = [0, 0, 0, 0];
   selectedId = -1;
   follow = false;
@@ -43,6 +47,8 @@ export class Renderer {
   tps = 8;
   time = 0;
   showLabels = true;
+  /** Settlements at war right now, from the simulation's own list of wars. */
+  warIds = new Set<number>();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -56,7 +62,16 @@ export class Renderer {
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.floor(this.canvas.clientWidth * dpr);
     this.canvas.height = Math.floor(this.canvas.clientHeight * dpr);
+    this.view3d?.resize();
   }
+
+  /** Start the 3D view on its own canvases. Returns false where WebGL2 is missing; the 2D map still works. */
+  attach3d(gl: HTMLCanvasElement, overlay: HTMLCanvasElement): boolean {
+    try { this.view3d = new View3D(gl, overlay, this); } catch (err) { console.warn('3D view unavailable:', err); this.view3d = null; }
+    return this.view3d !== null;
+  }
+
+  effectColor(kind: string): string { return EFFECT_COLOR[kind] ?? '255,255,255'; }
 
   // ---------- data in ----------
   setWorld(m: WorldMsg) {
@@ -108,6 +123,8 @@ export class Renderer {
     this.season = m.stats.season;
     this.tod = m.stats.tod;
     this.tps = m.stats.tps;
+    this.warIds.clear();
+    for (const w of m.stats.wars) { this.warIds.add(w.a); this.warIds.add(w.b); }
     if (m.structs) {
       this.structs = m.structs;
       this.structAt.clear();
@@ -127,6 +144,7 @@ export class Renderer {
 
   // ---------- coordinates ----------
   screenToTile(sx: number, sy: number): [number, number] {
+    if (this.mode3d && this.view3d) return this.view3d.screenToTile(sx, sy);
     const dpr = window.devicePixelRatio || 1;
     const z = this.cam.zoom;
     const wx = (sx * dpr - this.canvas.width / 2) / z + this.cam.x;
@@ -138,6 +156,16 @@ export class Renderer {
     const dpr = window.devicePixelRatio || 1;
     const z0 = this.cam.zoom;
     const z1 = Math.min(14, Math.max(0.3, z0 * factor));
+    if (this.mode3d && this.view3d) {
+      // Move toward the ground under the pointer.
+      const [tx, ty] = this.view3d.screenToTile(sx, sy);
+      if (tx >= 0 && this.view && tx < this.view.w && ty < this.view.h) {
+        this.cam.x += ((tx + 0.5) * TS - this.cam.x) * (1 - z0 / z1);
+        this.cam.y += ((ty + 0.5) * TS - this.cam.y) * (1 - z0 / z1);
+      }
+      this.cam.zoom = this.targetZoom = z1;
+      return;
+    }
     const px = sx * dpr - this.canvas.width / 2, py = sy * dpr - this.canvas.height / 2;
     this.cam.x += px / z0 - px / z1;
     this.cam.y += py / z0 - py / z1;
@@ -145,6 +173,8 @@ export class Renderer {
   }
 
   pan(dxScreen: number, dyScreen: number) {
+    this.follow = false;
+    if (this.mode3d && this.view3d) { this.view3d.pan(dxScreen, dyScreen); this.clampCam(); return; }
     const dpr = window.devicePixelRatio || 1;
     this.cam.x -= (dxScreen * dpr) / this.cam.zoom;
     this.cam.y -= (dyScreen * dpr) / this.cam.zoom;
@@ -164,6 +194,22 @@ export class Renderer {
       if (d < bd) { bd = d; best = a[o]; }
     }
     return best;
+  }
+
+  private clampCam() {
+    if (!this.view) return;
+    this.cam.x = Math.min(this.view.w * TS, Math.max(0, this.cam.x));
+    this.cam.y = Math.min(this.view.h * TS, Math.max(0, this.cam.y));
+  }
+
+  /** The person under a screen position, or -1. */
+  pickAt(sx: number, sy: number): number {
+    if (this.mode3d && this.view3d) return this.view3d.pickAt(sx, sy);
+    const dpr = window.devicePixelRatio || 1;
+    const z = this.cam.zoom;
+    const wx = (sx * dpr - this.canvas.width / 2) / z + this.cam.x;
+    const wy = (sy * dpr - this.canvas.height / 2) / z + this.cam.y;
+    return this.pickAgent(wx / TS - 0.5, wy / TS - 0.2, Math.max(1.2, 14 / z));
   }
 
   focusTile(x: number, y: number, zoom?: number) {
@@ -193,6 +239,7 @@ export class Renderer {
   }
 
   draw(dt: number) {
+    if (this.mode3d && this.view3d) { this.view3d.draw(dt); return; }
     const { ctx, canvas } = this;
     const W = canvas.width, H = canvas.height;
     this.time += dt;
@@ -343,6 +390,13 @@ export class Renderer {
         ctx.fillStyle = '#b4e66e';
         ctx.fillRect(Math.round(wx * z + ox - 1), Math.round(wy * z + oy - 1), 3, 3);
       }
+      if (flags & 4) {
+        // Fighting: a red mark, for exactly as long as the simulation has them in a fight.
+        ctx.fillStyle = '#ff5a4a';
+        const u = Math.max(2, Math.round(z * 0.9));
+        if (dots) ctx.fillRect(Math.round(wx * z + ox - 2), Math.round(wy * z + oy - 5), 4, 4);
+        else { ctx.fillRect(Math.round(wx * z + ox - u * 1.5), Math.round((wy - SPR_H - 2) * z + oy), u * 3, u); ctx.fillRect(Math.round(wx * z + ox - u / 2), Math.round((wy - SPR_H - 2) * z + oy - u), u, u * 3); }
+      }
       if (id === this.selectedId) {
         ctx.strokeStyle = 'rgba(255,240,170,0.95)';
         ctx.lineWidth = Math.max(2, z * 0.4);
@@ -424,7 +478,7 @@ export class Renderer {
       for (const s of this.settlements) {
         if (s.x < tx0 - 10 || s.x > tx1 + 10 || s.y < ty0 - 10 || s.y > ty1 + 10) continue;
         const sx = (s.x + 0.5) * TS * z + ox, sy = (s.y - 3.2) * TS * z + oy;
-        const label = `${s.name} · ${s.pop}`;
+        const label = `${this.warIds.has(s.id) ? '⚔ ' : ''}${s.name} · ${s.pop}`;
         ctx.lineWidth = 4;
         ctx.strokeStyle = 'rgba(12,14,28,0.75)';
         ctx.strokeText(label, sx, sy);

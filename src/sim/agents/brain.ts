@@ -8,7 +8,8 @@ import { pickHutSite, storeCap } from '../systems/structures';
 import { fieldNeed, findField } from '../systems/farming';
 import { seasonOf } from '../systems/vegetation';
 import { findPrey } from '../systems/animals';
-import type { Animal } from '../core/state';
+import type { Animal, Structure } from '../core/state';
+import { fleeTarget, findFoe, findRaidTarget, foeWeight } from '../systems/conflict';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -231,6 +232,31 @@ export function decide(sim: Simulation, a: Agent) {
     if (trouble > 0.45) sc[Act.Pray] = trouble * (0.4 + 0.8 * a.faith);
   }
 
+  // --- conflict: theft by the hungry and bold, blows for those who wronged them or for the enemy in a war ---
+  let loot: Structure | undefined;
+  let foe: Agent | undefined;
+  let fleeTo = -1;
+  if (cfg.conflict > 0) {
+    const mine = home ? home.settlement : -1;
+    if (adult) {
+      if (uH > cfg.raidHunger && a.invFood < 0.5 && !(home && home.food > 0.5) && (noFoodSeen || sim.warring.has(mine))) {
+        loot = findRaidTarget(sim, a, sight + cfg.raidReach, mine);
+        if (loot) sc[Act.Raid] = uH * (1.3 - caut) * cfg.conflict;
+      }
+      foe = findFoe(sim, a, sight, mine);
+      if (foe) sc[Act.Fight] = foeWeight * (1.25 - caut) * a.health * (0.5 + 0.5 * comfort) * cfg.conflict;
+    }
+    // Someone has just struck them: the cautious and the badly hurt run.
+    if (a.foe >= 0) {
+      const threat = sim.byId.get(a.foe);
+      if (!threat || tick - a.foeTick > cfg.fleeTicks || cheb(a.x, a.y, threat.x, threat.y) > sight + 2) a.foe = -1;
+      else {
+        fleeTo = fleeTarget(sim, a, threat);
+        if (fleeTo >= 0) sc[Act.Flee] = (0.25 + caut) * (1.5 - a.health);
+      }
+    }
+  }
+
   // --- movement ---
   if (isChild && carer) {
     const d = cheb(a.x, a.y, carer.x, carer.y);
@@ -257,6 +283,9 @@ export function decide(sim: Simulation, a: Agent) {
     if (best === Act.Forage && world.food[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.GatherWood && world.wood[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.Hunt && sim.animalById.has(a.targetId)) return;
+    if (best === Act.Raid && loot && a.targetId === loot.id) return;
+    if (best === Act.Fight && foe && a.targetId === foe.id) return;
+    if (best === Act.Flee && a.path.length > 0) return;
   }
 
   switch (best) {
@@ -309,6 +338,15 @@ export function decide(sim: Simulation, a: Agent) {
       break;
     case Act.Follow:
       setAction(sim, a, Act.Follow, carer!.y * W + carer!.x, carer!.id, 600);
+      break;
+    case Act.Raid:
+      setAction(sim, a, Act.Raid, loot!.y * W + loot!.x, loot!.id, 1200);
+      break;
+    case Act.Fight:
+      setAction(sim, a, Act.Fight, foe!.y * W + foe!.x, foe!.id, 600);
+      break;
+    case Act.Flee:
+      setAction(sim, a, Act.Flee, fleeTo, -1, 600);
       break;
     case Act.Migrate: {
       const t = wanderTarget(sim, a, 18, 44, true);

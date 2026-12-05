@@ -75,12 +75,19 @@ function postFrame() {
     if (a.faith >= 0.5) believers++;
     if (a.prayed >= 0) { praying++; if (prayAt < 0) prayAt = a.y * s.world.w + a.x; }
   }
+  const wars: FrameMsg['stats']['wars'] = [];
+  for (const f of s.feuds) {
+    if (f.war < 0) continue;
+    const A = s.settlements.find((v) => v.id === f.a), B = s.settlements.find((v) => v.id === f.b);
+    if (A && B) wars.push({ a: f.a, b: f.b, an: A.name, bn: B.name, dead: f.dead, year: Math.floor(f.war / ticksPerYear(cfg)) + 1 });
+  }
   const msg: FrameMsg = {
     t: 'frame', tick: s.tick, n, agents: buf, animals: abuf, na,
     stats: {
       pop: s.agents.length, year: Math.floor(s.tick / ticksPerYear(cfg)), day: day % cfg.daysPerYear, season: seasonOf(cfg, s.tick),
       tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths, seed: cfg.seed,
       know: s.c.knowers.slice(), fields: s.c.fields, animals: s.animals.length, hunted: s.c.hunted, sick: s.c.sick, believers, praying, prayAt,
+      raids: s.c.raids, killed: s.c.killed, wars,
     },
     possessed: s.possessed,
     fresh,

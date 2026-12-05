@@ -4,8 +4,10 @@ import { ageYears, cheb } from '../agents/relations';
 import { Biome, MOVE_COST } from '../world/world';
 import { canSow } from './farming';
 import { findPrey } from './animals';
+import { findFoe } from './conflict';
+import { isAdult } from '../agents/relations';
 
-export type MortalDo = 'move' | 'gather' | 'drink' | 'rest' | 'eat' | 'talk' | 'mate' | 'build' | 'store' | 'sow' | 'hunt';
+export type MortalDo = 'move' | 'gather' | 'drink' | 'rest' | 'eat' | 'talk' | 'mate' | 'build' | 'store' | 'sow' | 'hunt' | 'attack' | 'steal';
 
 /**
  * Mortal Mode. The player replaces the utility brain as the source of decisions for one person;
@@ -91,6 +93,21 @@ export function mortalAct(sim: Simulation, what: MortalDo, dx = 0, dy = 0) {
     case 'hunt': {
       const prey = findPrey(sim, a.x, a.y, 3);
       if (prey) { setHere(Act.Hunt, prey.id); a.tx = prey.x; a.ty = prey.y; }
+      break;
+    }
+    case 'attack': {
+      // Only someone they have cause to strike: a person who wronged them, or an enemy in a war. The same rule everyone lives by.
+      if (s.cfg.conflict <= 0 || !isAdult(s.cfg, a, s.tick)) break;
+      sim.rebuildGrid();
+      const home = a.home >= 0 ? sim.structById.get(a.home) : undefined;
+      const foe = findFoe(sim, a, 2, home ? home.settlement : -1);
+      if (foe) { setHere(Act.Fight, foe.id); a.tx = foe.x; a.ty = foe.y; }
+      break;
+    }
+    case 'steal': {
+      const st = world.struct[here] >= 0 ? sim.structById.get(world.struct[here]) : undefined;
+      const home = a.home >= 0 ? sim.structById.get(a.home) : undefined;
+      if (s.cfg.conflict > 0 && st && st.id !== a.home && st.food >= 0.5 && !(home && home.settlement >= 0 && home.settlement === st.settlement)) setHere(Act.Raid, st.id);
       break;
     }
     case 'store':

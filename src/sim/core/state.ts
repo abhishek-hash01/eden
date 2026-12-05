@@ -21,12 +21,25 @@ export const enum Act {
   Sow = 15,
   Hunt = 16,
   Pray = 17,
+  Raid = 18,
+  Fight = 19,
+  Flee = 20,
 }
-export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting', 'Praying'];
-export const ACT_COUNT = 18;
+export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting', 'Praying', 'Stealing food', 'Fighting', 'Fleeing'];
+export const ACT_COUNT = 21;
 
 export interface Relation { id: number; a: number } // affinity -1..1
 export interface Memory { t: number; k: string; id?: number; s?: string }
+/** Someone who has wronged this person. b = 1 when they killed one of this person's family. */
+export interface Grudge { id: number; b: 0 | 1 }
+/** Bad blood between two settlements (a < b). */
+export interface Feud {
+  a: number;
+  b: number;
+  h: number; // hostility, built only by real thefts, blows, killings and quarrels over food
+  war: number; // tick the war began, -1 while there is none
+  dead: number; // people killed by the other side since it began
+}
 
 export interface Agent {
   id: number;
@@ -76,6 +89,9 @@ export interface Agent {
   immune: number; // immune to the sickness until this tick
   faith: number; // 0..1, belief that an unseen power acts in the world
   prayed: number; // tick of a prayer still waiting for an answer, -1 if none
+  grudge: Grudge[]; // people who robbed or struck them, or killed their kin
+  foe: number; // id of whoever last struck them, -1 if no one
+  foeTick: number;
 }
 
 /** A wild grazing animal. */
@@ -155,6 +171,9 @@ export interface YearStats {
   meanFaith: number;
   prayers: number;
   answered: number;
+  raids: number;
+  killed: number;
+  wars: number; // wars under way at the end of the year
 }
 
 export interface Counters {
@@ -184,6 +203,8 @@ export interface Counters {
   prayers: number; // this year
   answered: number; // this year
   faithMark: number; // bitmask: 1 = belief exists, 2 = half the world believes
+  raids: number; // thefts from other people's huts this year
+  killed: number; // people killed by people this year
 }
 
 export interface SimState {
@@ -196,6 +217,7 @@ export interface SimState {
   structures: Structure[];
   animals: Animal[];
   settlements: Settlement[];
+  feuds: Feud[];
   events: SimEvent[];
   history: YearStats[];
   c: Counters;

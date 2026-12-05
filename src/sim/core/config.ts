@@ -118,6 +118,29 @@ export interface SimConfig {
   prayerWindowDays: number; // how long a prayer waits for an answer
   faithAnswered: number;
   faithUnanswered: number;
+
+  // conflict
+  conflict: number; // 0 = no one ever steals or fights; scales the urge to do either
+  raidHunger: number; // hunger urgency above which someone with nothing will think of stealing
+  raidMinFood: number; // a hut holding less than this is not worth robbing
+  raidReach: number; // tiles beyond sight within which a hut's whereabouts are known
+  raidWitness: number; // tiles within which someone awake sees the thief
+  robbedRel: number; // affinity an owner loses for a thief they saw
+  feudPatch: number; // hostility between two settlements when their people strip the same patch bare
+  feudRaid: number; // ... when a theft is witnessed
+  feudKill: number; // ... when one kills another
+  feudDecayYear: number;
+  feudMax: number;
+  warThreshold: number; // hostility at which two settlements' people attack each other on sight
+  peaceThreshold: number; // hostility below which a war is over
+  warZeal: number; // urge to attack an enemy in a war, against 1 for a personal grudge
+  fightHit: number; // chance a blow lands
+  fightDamage: number; // health lost to a blow from an average-sized, bare-handed person
+  fightTools: number; // damage multiplier for those who know stone tools
+  fightSettle: number; // chance per landed blow that an ordinary grudge is satisfied
+  fightPatience: number; // ticks before an attacker gives up a chase
+  fleeDist: number; // tiles someone runs
+  fleeTicks: number; // how long after a blow the attacker is still feared
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
@@ -225,6 +248,28 @@ export const DEFAULT_CONFIG: SimConfig = {
   prayerWindowDays: 3,
   faithAnswered: 0.3,
   faithUnanswered: 0.12,
+
+  conflict: 1,
+  raidHunger: 0.4,
+  raidMinFood: 2,
+  raidReach: 4,
+  raidWitness: 4,
+  robbedRel: 0.4,
+  feudPatch: 0.004,
+  feudRaid: 0.08,
+  feudKill: 0.25,
+  feudDecayYear: 0.12,
+  feudMax: 1.6,
+  warThreshold: 1,
+  peaceThreshold: 0.4,
+  warZeal: 0.45,
+  fightHit: 0.5,
+  fightDamage: 0.11,
+  fightTools: 1.5,
+  fightSettle: 0.25,
+  fightPatience: 30,
+  fleeDist: 10,
+  fleeTicks: 40,
 };
 
 export const ticksPerYear = (c: SimConfig) => c.ticksPerDay * c.daysPerYear;

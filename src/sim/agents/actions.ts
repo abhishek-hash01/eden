@@ -8,6 +8,7 @@ import { buildHut, joinHome, storeCap } from '../systems/structures';
 import { canSow } from '../systems/farming';
 import { killAnimal } from '../systems/animals';
 import { shareFaith } from '../systems/belief';
+import { provoke, robbed, settlementOf, strike } from '../systems/conflict';
 import { K, teach, tryDiscover } from './knowledge';
 import { addMem } from './memory';
 
@@ -142,6 +143,8 @@ export function execute(sim: Simulation, a: Agent) {
           if (b === a || b.act !== Act.Forage || closeKin(a, b) || b.id === a.partner) return;
           addRel(a, b.id, -0.05);
           addRel(b, a.id, -0.05);
+          // Between two settlements the quarrel is not only personal.
+          if (cfg.conflict > 0) provoke(sim, settlementOf(sim, a), settlementOf(sim, b), cfg.feudPatch, a.x, a.y);
         });
       }
       if (amt <= 0 || world.food[here] < 0.2 || a.invFood >= carry - 0.01) done(sim, a);
@@ -280,6 +283,36 @@ export function execute(sim: Simulation, a: Agent) {
       }
       break;
     }
+    case Act.Raid: {
+      const st = sim.structById.get(a.targetId);
+      if (!st || st.id === a.home || st.food < 0.5) { done(sim, a); break; }
+      a.tx = st.x; a.ty = st.y;
+      if (!arrive(sim, a, 0)) break;
+      const take = Math.max(0, Math.min(st.food, carryOf(cfg, a.genes) - a.invFood));
+      if (take > 0) {
+        st.food -= take;
+        a.invFood += take;
+        a.forageFail = 0;
+        robbed(sim, a, st, take);
+        eatFromInventory(sim, a);
+      }
+      done(sim, a);
+      break;
+    }
+    case Act.Fight: {
+      const t = sim.byId.get(a.targetId);
+      if (!t || !t.alive || ++a.work > cfg.fightPatience) { done(sim, a); break; }
+      if (cheb(a.x, a.y, t.x, t.y) > 1) {
+        if (a.tx !== t.x || a.ty !== t.y) { a.tx = t.x; a.ty = t.y; if (a.work % 4 === 0) a.path.length = 0; }
+        arrive(sim, a, 1);
+        break;
+      }
+      if (strike(sim, a, t)) done(sim, a);
+      break;
+    }
+    case Act.Flee:
+      if (arrive(sim, a, 0)) done(sim, a);
+      break;
     case Act.Follow: {
       const t = sim.byId.get(a.targetId);
       if (!t || !t.alive) { done(sim, a); break; }

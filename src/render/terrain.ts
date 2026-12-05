@@ -42,6 +42,8 @@ const CROP = ramp('#b9962f', '#d4b23c', '#ecd05a');
 const FLOWERS = ramp('#f4f1e4', '#f2d44e', '#e98aa8', '#c9a6ee');
 
 const LAND_RAMPS = [WATER, WATER, FRESH, FRESH, SAND, GRASS, FOREST, DRY, TUNDRA, HILL, MOUNTAIN, SNOW];
+/** The same colours, for the 3D view. */
+export const PALETTE = { WATER, FRESH, MEADOW, DRY, DIRT, SOIL, SPROUT, CROP, LAND: LAND_RAMPS };
 
 // Tree sprites: characters index into a small palette (D dark, M mid, L light, T trunk, S shadow).
 const LEAF = [

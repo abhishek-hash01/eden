@@ -111,12 +111,17 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
           <div class="kv"><span>Standing on</span><span>{d.ctx.field ? 'A sown field' : d.biome}</span></div>
           {(d.sickDays > 0 || d.immune) && <div class="kv"><span>Sickness</span><span class={d.sickDays > 0 ? 'rival' : 'muted'}>{d.sickDays > 0 ? `sick, ${d.sickDays} more days if they live` : 'recovered, immune for now'}</span></div>}
           <div class="kv"><span>Knows</span><span>{d.knows.length ? d.knows.join(' · ') : <span class="muted">nothing beyond foraging</span>}</span></div>
+          {d.grudges.length > 0 && (
+            <div class="kv top" title="People who robbed or struck this person, or killed one of their family. They may attack them on sight.">
+              <span>Grudges</span><span>{d.grudges.map((g) => <span class="rival"><Person game={game} p={g.ref} />{g.blood ? ' (blood) ' : ' '}</span>)}</span>
+            </div>
+          )}
           <div class="kv"><span>Partner</span><span>{d.partner ? <Person game={game} p={d.partner} /> : <span class="muted">none</span>}</span></div>
           <div class="kv top"><span>Children</span><People game={game} list={d.children} /></div>
           <div class="sub">People in their life</div>
           {d.relations.length === 0 && <div class="muted">No one yet.</div>}
           {d.relations.map((r) => (
-            <div class="kv"><span><Person game={game} p={r.ref} /></span><span class={r.kind === 'rival' ? 'rival' : 'muted'}>{r.kind} · {r.a >= 0 ? '+' : ''}{r.a.toFixed(2)}</span></div>
+            <div class="kv"><span><Person game={game} p={r.ref} /></span><span class={r.kind === 'rival' || r.kind === 'enemy' ? 'rival' : 'muted'}>{r.kind} · {r.a >= 0 ? '+' : ''}{r.a.toFixed(2)}</span></div>
           ))}
         </div>
       )}
@@ -197,6 +202,8 @@ function MortalBar({ game, d }: { game: Game; d: InspectData }) {
         <Btn k="B" on={c.canBuild} act={() => game.mortal('build')}>Build a hut</Btn>
         <Btn k="X" on={c.atHome} act={() => game.mortal('store')}>{d.invFood > 0.5 ? 'Store food' : 'Take food'}</Btn>
         <Btn k="H" on={c.prey} act={() => game.mortal('hunt')}>{c.prey ? 'Hunt the animal nearby' : 'No prey near'}</Btn>
+        {c.foe !== '' && <Btn k="K" on act={() => game.mortal('attack')}>Attack {c.foe}</Btn>}
+        {c.loot && <Btn k="Z" on act={() => game.mortal('steal')}>Steal food from this hut</Btn>}
         {c.farmer && <Btn k="C" on={c.canSow} act={() => game.mortal('sow')}>{c.field ? 'Already a field' : 'Sow a field (1 food)'}</Btn>}
         <button class="mbtn leave" onClick={() => game.release()}><span class="key">Esc</span>Return to the heavens</button>
       </div>
@@ -328,6 +335,12 @@ export function App({ game }: { game: Game }) {
         <div class="speeds">
           {SPEED_LABELS.map((l, i) => <button class={game.speed === i ? 'on' : ''} onClick={() => game.setSpeed(i)}>{l}</button>)}
         </div>
+        {game.has3d && (
+          <div class="speeds" title="Switch between the 3D view and the flat map (V)">
+            <button class={game.view3d ? 'on' : ''} onClick={() => game.setView3d(true)}>3D</button>
+            <button class={game.view3d ? '' : 'on'} onClick={() => game.setView3d(false)}>Map</button>
+          </div>
+        )}
         {s && <div class="tps">{Math.round(s.tps)} ticks/s</div>}
         <div class="seed">
           <button class={panel === 'chronicle' ? 'on' : ''} onClick={() => toggle('chronicle')}>Chronicle</button>
@@ -360,6 +373,16 @@ export function App({ game }: { game: Game }) {
                 <div class="knowhead">Belief</div>
                 <div class="kv"><span>Believers</span><span>{s.believers} <span class="muted">of {s.pop}</span></span></div>
                 {s.praying > 0 && <div class="kv click" onClick={() => game.showPrayer()}><span class="gold">Prayers waiting</span><span class="gold">{s.praying} ▸</span></div>}
+              </div>
+            )}
+            {s && (s.wars.length > 0 || s.raids > 0 || s.killed > 0) && (
+              <div class="knowbox" title="Thefts, killings and wars that have actually happened. A war is two settlements whose people attack each other on sight; it ends when tempers cool or one side is gone.">
+                <div class="knowhead">Conflict</div>
+                {s.wars.map((w) => (
+                  <div class="kv click" onClick={() => game.showSettlement(w.a)}><span class="rival">{w.an} ⚔ {w.bn}</span><span class="rival nowrap">{w.dead} dead</span></div>
+                ))}
+                <div class="kv"><span>Thefts this year</span><span>{s.raids}</span></div>
+                <div class="kv"><span>Killed this year</span><span class={s.killed > 0 ? 'rival' : ''}>{s.killed}</span></div>
               </div>
             )}
             {s && s.sick > 0 && (
@@ -401,7 +424,7 @@ export function App({ game }: { game: Game }) {
       {panel === 'timelines' && <Timelines game={game} onClose={() => setPanel('')} />}
       {panel === 'new' && <NewWorld game={game} onClose={() => setPanel('')} />}
       {game.notice && <div class="notice">{game.notice}</div>}
-      {!mortal && <div class="keys muted">seed {game.seed} · Wheel zoom · drag or WASD move · Space pause · − / = speed · 1–9, 0 powers · Esc cancel</div>}
+      {!mortal && <div class="keys muted">seed {game.seed} · Wheel zoom · drag or WASD move{game.view3d ? ' · right-drag or Q/E turn' : ''}{game.has3d ? ' · V 3D/map' : ''} · Space pause · − / = speed · 1–9, 0 powers · Esc cancel</div>}
     </div>
   );
 }

@@ -192,5 +192,40 @@ function knowledge() {
   }
 }
 
-const table: Record<string, () => void> = { viability, genes, deaths, capacity, settlements, selection, knowledge };
+/** Theft, killing and war: how much of each actually happens, and whether the world survives it. */
+function conflict() {
+  const size = opt('size', 256);
+  console.log(`conflict: ${SEEDS} seeds x ${YEARS} years, ${size}x${size}`);
+  console.log('seed  final   peak  settl  thefts  killed  wars  ended  warDead  longest  caution0  caution1   ms/yr');
+  let alive = 0;
+  for (let k = 0; k < SEEDS; k++) {
+    const seed = SEED0 + k;
+    let peak = 0, thefts = 0, killed = 0, caution0 = 0;
+    const t0 = performance.now();
+    const sim = run({ seed, width: size, height: size }, YEARS, (s, y) => {
+      const h = s.s.history[s.s.history.length - 1];
+      if (y === 1) caution0 = h.meanGenes[6];
+      peak = Math.max(peak, h.pop); thefts += h.raids; killed += h.killed;
+      if (flag('verbose') && y % 10 === 0) console.log(`   y${pad(y, 4)} pop ${pad(h.pop, 5)} settl ${pad(h.settlements, 3)} thefts ${pad(h.raids, 4)} killed ${pad(h.killed, 4)} wars ${h.wars} feuds ${s.s.feuds.length} top ${Math.max(0, ...s.s.feuds.map((f) => f.h)).toFixed(2)}`);
+    });
+    const ev = sim.s.events;
+    const tpy = ticksPerYear(sim.s.cfg);
+    const starts = ev.filter((e) => e.type === 'war');
+    const ends = ev.filter((e) => e.type === 'peace' || e.type === 'warover');
+    let longest = 0;
+    for (const w of starts) {
+      const end = ends.find((e) => e.t > w.t && e.s === w.s && e.bn === w.bn);
+      longest = Math.max(longest, ((end ? end.t : sim.s.tick) - w.t) / tpy);
+    }
+    const warDead = ends.reduce((n, e) => n + (e.n ?? 0), 0) + sim.s.feuds.reduce((n, f) => n + (f.war >= 0 ? f.dead : 0), 0);
+    const h = sim.s.history[sim.s.history.length - 1];
+    const ms = (performance.now() - t0) / Math.max(1, sim.s.history.length);
+    const pop = sim.s.agents.length;
+    if (pop > 0) alive++;
+    console.log(`${pad(seed, 4)} ${pad(pop, 6)} ${pad(peak, 6)} ${pad(sim.s.settlements.filter((v) => v.ended < 0).length, 6)} ${pad(thefts, 7)} ${pad(killed, 7)} ${pad(starts.length, 5)} ${pad(ends.length, 6)} ${pad(warDead, 8)} ${pad(longest.toFixed(0) + 'y', 8)} ${pad(caution0.toFixed(3), 9)} ${pad(h.meanGenes[6].toFixed(3), 9)} ${pad(ms.toFixed(0), 7)}`);
+  }
+  console.log(`survived: ${alive}/${SEEDS}`);
+}
+
+const table: Record<string, () => void> = { viability, genes, deaths, capacity, settlements, selection, knowledge, conflict };
 (table[name] ?? viability)();

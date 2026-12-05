@@ -11,7 +11,7 @@ export type Tool = 'inspect' | 'spawn' | 'herd' | 'plague' | 'drought' | 'meteor
 
 export interface ToolDef { id: Tool; glyph: string; name: string; hint: string; r: number; drag: boolean; color: string }
 export const TOOLS: ToolDef[] = [
-  { id: 'inspect', glyph: '◎', name: 'Observe', hint: 'Click a person to inspect. Drag to move the view.', r: 0, drag: false, color: '#ffffff' },
+  { id: 'inspect', glyph: '◎', name: 'Observe', hint: 'Click a person to inspect. Drag to move the view. In 3D, right-drag or Q/E turns it.', r: 0, drag: false, color: '#ffffff' },
   { id: 'spawn', glyph: '✦', name: 'Create life', hint: 'Places six adults with random genes.', r: 2, drag: false, color: '#ffecaa' },
   { id: 'herd', glyph: '♞', name: 'Create herd', hint: 'Places eight wild grazers. They eat the land people forage, and can be hunted.', r: 2, drag: false, color: '#e8d9b0' },
   { id: 'bless', glyph: '❀', name: 'Bless land', hint: 'Raises moisture and fertility for good. Drylands turn green.', r: 5, drag: true, color: '#96ffa0' },
@@ -30,7 +30,7 @@ export const SPEED_LABELS = ['❚❚', '1×', '4×', '16×', 'MAX'];
 
 export interface ChronLine { t: number; year: number; text: string; kind: string; routine: boolean; x?: number; y?: number; a?: number; b?: number }
 
-const ROUTINE = new Set(['birth', 'death', 'bond', 'hut', 'stillbirth']);
+const ROUTINE = new Set(['birth', 'death', 'bond', 'hut', 'stillbirth', 'raid']);
 const KNOW: Record<string, string> = { farming: 'farming', storage: 'storing food', tools: 'stone tools' };
 
 /** Chronicle text. Every line is rendered from one real simulation event; nothing here is invented. */
@@ -38,7 +38,8 @@ export function describe(e: SimEvent): string {
   switch (e.type) {
     case 'first':
       return e.s === 'birth' ? `${e.an} is born: the first child of this world.` : e.s === 'death' ? `${e.an} is the first to die, of ${e.bn}, aged ${e.n}.`
-        : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : e.s === 'field' ? `${e.an} puts seed in the ground: the first sown field.` : e.s === 'hunt' ? `${e.an} brings down a wild animal: the first hunt.` : e.s === 'prayer' ? `${e.an}, in trouble, asks the unseen for help: the first prayer.` : `${e.an} raises the first hut.`;
+        : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : e.s === 'field' ? `${e.an} puts seed in the ground: the first sown field.` : e.s === 'hunt' ? `${e.an} brings down a wild animal: the first hunt.` : e.s === 'prayer' ? `${e.an}, in trouble, asks the unseen for help: the first prayer.`
+        : e.s === 'raid' ? `${e.an}, starving, takes food from another's hut: the first theft.` : e.s === 'killing' ? `${e.an} strikes ${e.bn} dead: the first time one person has killed another.` : `${e.an} raises the first hut.`;
     case 'founded': return `The settlement of ${e.s} is founded.`;
     case 'abandoned': return `${e.s} lies abandoned. At its height ${e.n} lived there.`;
     case 'merged': return `${e.s} and ${e.bn} have grown together. They are one settlement now, called ${e.bn}.`;
@@ -67,6 +68,11 @@ export function describe(e: SimEvent): string {
     case 'plagueend': return `The sickness has burned itself out. ${e.s} caught it; ${e.n} died of it.`;
     case 'faith': return e.s === 'rise' ? `${e.n} people now believe that an unseen power acts in the world.` : e.s === 'half' ? 'Half the world now believes in the unseen power.' : 'No one alive believes in the unseen any more.';
     case 'herdsgone': return 'The last of the wild herds is dead.';
+    case 'raid': return e.s ? `${e.an} steals ${e.n} food from a hut in ${e.s}.` : `${e.an} steals ${e.n} food from a lone hut.`;
+    case 'killing': return e.s === 'war' ? `${e.an} kills ${e.bn} in the war.` : `${e.an} kills ${e.bn}.`;
+    case 'war': return `Too much has passed between ${e.s} and ${e.bn}. Their people now attack each other on sight.`;
+    case 'peace': return `The fighting between ${e.s} and ${e.bn} has died down. ${e.n} were killed in it.`;
+    case 'warover': return e.s && e.bn ? `The war between ${e.s} and ${e.bn} is over: they are no longer two settlements. ${e.n} were killed in it.` : `A war has ended: one side is no longer a settlement. ${e.n} were killed in it.`;
     case 'common': return `Half the world now knows ${KNOW[e.s ?? ''] ?? e.s}.`;
   }
   return '';
@@ -95,10 +101,15 @@ export class Game {
   private exportNext = false;
   private keys = new Set<string>();
   private lastMove = 0;
-  private drag: { x: number; y: number; moved: number; pan: boolean; paint: boolean; lastPaint: number } | null = null;
+  private drag: { x: number; y: number; moved: number; pan: boolean; orbit: boolean; paint: boolean; lastPaint: number } | null = null;
+  /** False where the browser has no WebGL2: the flat map is then the only view. */
+  has3d = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new Renderer(canvas);
+    const gl = document.getElementById('world3d') as HTMLCanvasElement | null, over = document.getElementById('overlay3d') as HTMLCanvasElement | null;
+    this.has3d = !!gl && !!over && this.renderer.attach3d(gl, over);
+    this.setView3d(this.has3d);
     this.worker = new Worker(new URL('./worker/sim.worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.onMessage(e.data);
     this.bindInput(canvas);
@@ -200,6 +211,14 @@ export class Game {
     this.emit(true);
   }
 
+  get view3d() { return this.renderer.mode3d; }
+  setView3d(on: boolean) {
+    this.renderer.mode3d = on && this.has3d;
+    document.body.classList.toggle('v3d', this.renderer.mode3d);
+    this.renderer.resize();
+    this.emit(true);
+  }
+
   toggleFollow() { this.renderer.follow = !this.renderer.follow && this.selectedId >= 0; this.emit(true); }
   get following() { return this.renderer.follow; }
 
@@ -234,6 +253,14 @@ export class Game {
     this.renderer.cam.x = ((at % v.w) + 0.5) * 8;
     this.renderer.cam.y = (Math.floor(at / v.w) + 0.5) * 8;
     if (this.renderer.cam.zoom < 2.5) this.renderer.cam.zoom = 2.5;
+  }
+
+  /** Move the view to a settlement. */
+  showSettlement(id: number) {
+    const set = this.settlements.find((v) => v.id === id);
+    if (!set) return;
+    this.renderer.focusTile(set.x, set.y);
+    if (this.renderer.cam.zoom < 2) this.renderer.cam.zoom = 2;
   }
 
   mortal(what: MortalDo, dx = 0, dy = 0) {
@@ -326,7 +353,8 @@ export class Game {
     canvas.addEventListener('pointerdown', (e) => {
       canvas.setPointerCapture(e.pointerId);
       const pan = e.button !== 0 || this.tool === 'inspect';
-      this.drag = { x: e.offsetX, y: e.offsetY, moved: 0, pan, paint: !pan, lastPaint: performance.now() };
+      const orbit = e.button !== 0 && this.renderer.mode3d;
+      this.drag = { x: e.offsetX, y: e.offsetY, moved: 0, pan, orbit, paint: !pan, lastPaint: performance.now() };
       if (!pan) this.applyTool(e.offsetX, e.offsetY);
     });
     canvas.addEventListener('pointermove', (e) => {
@@ -340,18 +368,15 @@ export class Game {
       const dx = e.offsetX - d.x, dy = e.offsetY - d.y;
       d.moved += Math.abs(dx) + Math.abs(dy);
       d.x = e.offsetX; d.y = e.offsetY;
-      if (d.pan) { if (d.moved > 4 && this.mortalId < 0) this.renderer.pan(dx, dy); }
+      if (d.orbit) this.renderer.view3d?.orbit(dx, dy);
+      else if (d.pan) { if (d.moved > 4 && this.mortalId < 0) this.renderer.pan(dx, dy); }
       else if (d.paint && def.drag && performance.now() - d.lastPaint > 110) { d.lastPaint = performance.now(); this.applyTool(e.offsetX, e.offsetY); }
     });
     canvas.addEventListener('pointerup', (e) => {
       const d = this.drag;
       this.drag = null;
       if (!d || e.button !== 0 || this.tool !== 'inspect' || d.moved > 4 || this.mortalId >= 0) return;
-      const dpr = window.devicePixelRatio || 1;
-      const z = this.renderer.cam.zoom;
-      const wx = (e.offsetX * dpr - canvas.width / 2) / z + this.renderer.cam.x;
-      const wy = (e.offsetY * dpr - canvas.height / 2) / z + this.renderer.cam.y;
-      this.select(this.renderer.pickAgent(wx / 8 - 0.5, wy / 8 - 0.2, Math.max(1.2, 14 / z)));
+      this.select(this.renderer.pickAt(e.offsetX, e.offsetY));
     });
     canvas.addEventListener('pointerleave', () => { this.renderer.cursor = null; });
     window.addEventListener('resize', () => this.renderer.resize());
@@ -364,8 +389,9 @@ export class Game {
       if (k === ' ') { e.preventDefault(); this.togglePause(); return; }
       if (k === '=' || k === '+') { this.setSpeed(this.speed + 1); return; }
       if (k === '-') { this.setSpeed(this.speed - 1); return; }
+      if (k === 'v' && !e.repeat) { this.setView3d(!this.view3d); return; }
       if (this.mortalId >= 0) {
-        const map: Record<string, MortalDo> = { e: 'gather', q: 'drink', r: 'rest', f: 'eat', t: 'talk', g: 'mate', b: 'build', x: 'store', c: 'sow', h: 'hunt' };
+        const map: Record<string, MortalDo> = { e: 'gather', q: 'drink', r: 'rest', f: 'eat', t: 'talk', g: 'mate', b: 'build', x: 'store', c: 'sow', h: 'hunt', k: 'attack', z: 'steal' };
         if (k === 'escape') this.release();
         else if (map[k] && !e.repeat) this.mortal(map[k]);
         return;
@@ -381,12 +407,22 @@ export class Game {
 
   private heldKeys(dt: number, now: number) {
     const k = this.keys;
-    const dx = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
-    const dy = (k.has('s') || k.has('arrowdown') ? 1 : 0) - (k.has('w') || k.has('arrowup') ? 1 : 0);
+    let dx = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
+    let dy = (k.has('s') || k.has('arrowdown') ? 1 : 0) - (k.has('w') || k.has('arrowup') ? 1 : 0);
+    const v3 = this.renderer.mode3d ? this.renderer.view3d : null;
+    if (v3 && this.mortalId < 0) {
+      const turn = (k.has('e') ? 1 : 0) - (k.has('q') ? 1 : 0);
+      if (turn) v3.orbit(turn * 260 * dt, 0);
+    }
     if (!dx && !dy) return;
     if (this.mortalId >= 0) {
+      if (v3) {
+        // Walk relative to where the camera is facing.
+        const c = Math.cos(v3.yaw), s = Math.sin(v3.yaw);
+        [dx, dy] = [Math.round(dx * c + dy * s), Math.round(-dx * s + dy * c)];
+      }
       // One step per simulation tick at normal speed.
-      if (now - this.lastMove >= 125) { this.lastMove = now; this.mortal('move', dx, dy); }
+      if (now - this.lastMove >= 125 && (dx || dy)) { this.lastMove = now; this.mortal('move', dx, dy); }
     } else this.renderer.pan(-dx * 900 * dt, -dy * 900 * dt);
   }
 }

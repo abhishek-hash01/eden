@@ -51,10 +51,14 @@ export interface FrameStats {
   believers: number;
   praying: number; // prayers waiting for an answer right now
   prayAt: number; // tile index of one of them, -1 if none
+  raids: number; // thefts so far this year
+  killed: number; // people killed by people so far this year
+  /** Wars under way: settlement ids and names, and those killed in each so far. */
+  wars: { a: number; b: number; an: string; bn: string; dead: number; year: number }[];
 }
 
 /** Per-agent stride in FrameMsg.agents. */
-export const AGENT_STRIDE = 10; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement, flags (1 sick, 2 praying)
+export const AGENT_STRIDE = 10; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement, flags (1 sick, 2 praying, 4 fighting)
 
 export interface FrameMsg {
   t: 'frame';
