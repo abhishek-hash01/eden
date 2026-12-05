@@ -1,0 +1,228 @@
+import { Act, Agent } from '../core/state';
+import { rnd } from '../core/rng';
+import { MOVE_COST, NO_WATER } from '../world/world';
+import type { Simulation } from '../sim';
+import { G, carryOf, conceiveChance, extraStepChance, harvestRate } from './genome';
+import { addRel, ageYears, canConceive, cheb, closeKin, eligible, getRel } from './relations';
+import { buildHut, joinHome } from '../systems/structures';
+
+function done(sim: Simulation, a: Agent) {
+  a.act = Act.Idle;
+  a.path.length = 0;
+  a.work = 0;
+  if (a.nextThink > sim.s.tick + 1) a.nextThink = sim.s.tick + 1;
+}
+
+function moveTo(sim: Simulation, a: Agent, j: number) {
+  const world = sim.s.world;
+  a.x = j % world.w;
+  a.y = (j / world.w) | 0;
+  a.moveCd = MOVE_COST[world.biome[j]] - 1;
+}
+
+function stepPath(sim: Simulation, a: Agent) {
+  const world = sim.s.world;
+  const j = a.path.pop()!;
+  if (MOVE_COST[world.biome[j]] === 0) { a.path.length = 0; return; } // terrain changed under us
+  moveTo(sim, a, j);
+  if (a.energy <= 0) { a.moveCd++; return; } // the exhausted trudge
+  if (a.moveCd === 0 && a.path.length > 0 && rnd(sim.s.rng) < extraStepChance(a.genes)) {
+    const k = a.path[a.path.length - 1];
+    if (MOVE_COST[world.biome[k]] === 1) { a.path.pop(); moveTo(sim, a, k); }
+  }
+}
+
+/** Walk toward (tx,ty). Returns true once within `reach`. Re-plans when the path runs out early. */
+function arrive(sim: Simulation, a: Agent, reach: number): boolean {
+  if (cheb(a.x, a.y, a.tx, a.ty) <= reach) return true;
+  if (a.path.length === 0) {
+    const w = sim.s.world.w;
+    a.path = sim.pf.find(sim.s.world, a.y * w + a.x, a.ty * w + a.tx, 1200);
+    if (a.path.length === 0) { done(sim, a); return false; }
+  }
+  stepPath(sim, a);
+  return false;
+}
+
+function remember(a: Agent, tile: number) {
+  if (a.memFood.indexOf(tile) >= 0) return;
+  if (a.memFood.length >= 5) a.memFood.shift();
+  a.memFood.push(tile);
+}
+
+function eatFromInventory(sim: Simulation, a: Agent) {
+  const mv = sim.s.cfg.mealValue;
+  const u = Math.min(a.invFood, (1 - a.full) / mv);
+  if (u > 0) { a.invFood -= u; a.full = Math.min(1, a.full + u * mv); }
+}
+
+/** Two people spend time together: company, affinity, shared knowledge, and possibly a pair bond. */
+export function interact(sim: Simulation, a: Agent, b: Agent) {
+  const s = sim.s;
+  const kin = closeKin(a, b) ? 0.04 : 0;
+  a.social = Math.min(1, a.social + 0.35);
+  b.social = Math.min(1, b.social + 0.25);
+  addRel(a, b.id, 0.1 + kin);
+  addRel(b, a.id, 0.1 + kin);
+  // Share knowledge of a foraging site.
+  if (a.memFood.length > 0) remember(b, a.memFood[a.memFood.length - 1]);
+  if (b.memFood.length > 0) remember(a, b.memFood[b.memFood.length - 1]);
+  if (eligible(s.cfg, a, b, s.tick) && getRel(a, b.id) >= 0.28 && getRel(b, a.id) >= 0.28) {
+    a.partner = b.id;
+    b.partner = a.id;
+    joinHome(sim, a, b);
+    sim.ev({ t: s.tick, type: 'bond', a: a.id, an: a.name, b: b.id, bn: b.name, x: a.x, y: a.y });
+  }
+}
+
+export function execute(sim: Simulation, a: Agent) {
+  if (a.moveCd > 0) { a.moveCd--; return; }
+  const s = sim.s;
+  const cfg = s.cfg;
+  const world = s.world;
+  const W = world.w;
+  const here = a.y * W + a.x;
+  switch (a.act) {
+    case Act.Drink: {
+      const d = world.waterDist[here];
+      if (d === 0) {
+        a.water = Math.min(1, a.water + 0.45);
+        if (a.water >= 0.97) done(sim, a);
+      } else if (d === NO_WATER) done(sim, a);
+      else {
+        // Walk down the distance-to-water field.
+        let best = -1;
+        let bd = d;
+        const x = a.x;
+        if (x > 0 && world.waterDist[here - 1] < bd) { bd = world.waterDist[here - 1]; best = here - 1; }
+        if (x < W - 1 && world.waterDist[here + 1] < bd) { bd = world.waterDist[here + 1]; best = here + 1; }
+        if (here >= W && world.waterDist[here - W] < bd) { bd = world.waterDist[here - W]; best = here - W; }
+        if (here < world.w * world.h - W && world.waterDist[here + W] < bd) { bd = world.waterDist[here + W]; best = here + W; }
+        if (best < 0) done(sim, a);
+        else moveTo(sim, a, best);
+      }
+      break;
+    }
+    case Act.Forage: {
+      if (!arrive(sim, a, 0)) break;
+      const child = ageYears(cfg, a, s.tick) < cfg.childYears;
+      const carry = carryOf(cfg, a.genes) * (child ? 0.4 : 1);
+      const rate = harvestRate(a.genes) * (child ? 0.5 : 1) * (0.8 + 0.4 * a.skillForage);
+      const amt = Math.min(world.food[here], rate, carry - a.invFood);
+      if (amt > 0) {
+        world.food[here] -= amt;
+        a.invFood += amt;
+        a.skillForage = Math.min(1, a.skillForage + 0.002);
+        a.forageFail = 0;
+        if (world.foodCap[here] >= 1.5) remember(a, here);
+      }
+      if (a.full < 0.5) eatFromInventory(sim, a);
+      if (amt <= 0 || world.food[here] < 0.2 || a.invFood >= carry - 0.01) done(sim, a);
+      break;
+    }
+    case Act.Eat:
+      eatFromInventory(sim, a);
+      done(sim, a);
+      break;
+    case Act.FetchFood: {
+      const mv = cfg.mealValue;
+      if (a.targetId >= 0) {
+        const t = sim.byId.get(a.targetId);
+        if (!t || !t.alive) { done(sim, a); break; }
+        a.tx = t.x; a.ty = t.y;
+        if (!arrive(sim, a, 1)) break;
+        // A parent keeps a reserve unless it is a generous one.
+        const reserve = (1 - t.genes[G.Nurture]) * 1.5;
+        const take = Math.min(Math.max(0, t.invFood - reserve), (1 - a.full) / mv);
+        if (take > 0) { t.invFood -= take; a.full = Math.min(1, a.full + take * mv); }
+        done(sim, a);
+      } else {
+        const home = sim.structById.get(a.home);
+        if (!home) { done(sim, a); break; }
+        if (!arrive(sim, a, 0)) break;
+        const take = Math.min(home.food, (1 - a.full) / mv + 1);
+        home.food -= take;
+        a.invFood += take;
+        eatFromInventory(sim, a);
+        done(sim, a);
+      }
+      break;
+    }
+    case Act.Sleep: {
+      if (!arrive(sim, a, 0)) break;
+      const inHut = a.home >= 0 && world.struct[here] === a.home;
+      a.energy = Math.min(1, a.energy + (inHut ? 0.2 : 0.14));
+      if (inHut) a.health = Math.min(1, a.health + cfg.healRate);
+      if (a.energy >= 0.97) done(sim, a);
+      break;
+    }
+    case Act.GatherWood: {
+      if (!arrive(sim, a, 0)) break;
+      const amt = Math.min(world.wood[here], 0.6 * harvestRate(a.genes), cfg.hutWoodCost - a.invWood);
+      if (amt > 0) { world.wood[here] -= amt; a.invWood += amt; }
+      if (amt <= 0 || a.invWood >= cfg.hutWoodCost - 0.001 || world.wood[here] < 0.3) done(sim, a);
+      break;
+    }
+    case Act.Build: {
+      if (!arrive(sim, a, 0)) break;
+      if (world.struct[here] !== -1) { done(sim, a); break; } // someone got here first
+      a.work++;
+      if (a.work >= cfg.hutBuildTicks * (1.3 - 0.6 * a.skillBuild)) {
+        buildHut(sim, a, here);
+        a.skillBuild = Math.min(1, a.skillBuild + 0.25);
+        done(sim, a);
+      }
+      break;
+    }
+    case Act.Socialize:
+    case Act.Mate: {
+      const t = sim.byId.get(a.targetId);
+      if (!t || !t.alive) { done(sim, a); break; }
+      a.tx = t.x; a.ty = t.y;
+      if (!arrive(sim, a, 1)) break;
+      if (a.act === Act.Socialize) {
+        if (++a.work >= 2) { interact(sim, a, t); done(sim, a); }
+      } else {
+        if (canConceive(cfg, a, t, s.tick) && s.agents.length < cfg.maxAgents) {
+          const f = a.sex === 0 ? a : t;
+          const m = a.sex === 0 ? t : a;
+          if (rnd(s.rng) < conceiveChance(f.genes)) {
+            f.dueTick = s.tick + cfg.pregnancyDays * cfg.ticksPerDay;
+            f.pregFather = m.id;
+          }
+        }
+        a.social = Math.min(1, a.social + 0.2);
+        t.social = Math.min(1, t.social + 0.2);
+        addRel(a, t.id, 0.03);
+        addRel(t, a.id, 0.03);
+        done(sim, a);
+      }
+      break;
+    }
+    case Act.Deposit: {
+      const home = sim.structById.get(a.home);
+      if (!home) { done(sim, a); break; }
+      if (!arrive(sim, a, 0)) break;
+      const move = Math.min(Math.max(0, a.invFood - 2), cfg.hutStore - home.food);
+      home.food += move;
+      a.invFood -= move;
+      done(sim, a);
+      break;
+    }
+    case Act.Follow: {
+      const t = sim.byId.get(a.targetId);
+      if (!t || !t.alive) { done(sim, a); break; }
+      a.tx = t.x; a.ty = t.y;
+      if (arrive(sim, a, 1)) done(sim, a);
+      break;
+    }
+    case Act.Migrate:
+      if (arrive(sim, a, 1)) { a.forageFail = 0; done(sim, a); }
+      break;
+    case Act.Wander:
+      if (arrive(sim, a, 0)) done(sim, a);
+      break;
+    default:
+      break;
+  }
+}

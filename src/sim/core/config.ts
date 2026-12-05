@@ -1,0 +1,113 @@
+// Every tunable number in the simulation lives here.
+export interface SimConfig {
+  seed: number;
+  width: number;
+  height: number;
+
+  // time
+  ticksPerDay: number;
+  daysPerYear: number;
+
+  // world generation
+  seaLevel: number;
+  riverSources: number;
+  landBias: number; // added to elevation before shaping (changes continent shapes)
+  landFraction: number; // share of the map above sea level
+
+  // vegetation
+  foodRegrow: number; // fraction of cap regrown per day at growth = 1
+  woodRegrow: number;
+  winterDecay: number; // fraction of tile food lost per day at growth = 0
+  growthMult: number; // global multiplier (famine / lush scenarios)
+
+  // population
+  initialPop: number;
+  initialGroups: number;
+  maxAgents: number; // safety limit only
+
+  // needs (per tick, at metabolism = 1)
+  hungerRate: number;
+  thirstRate: number;
+  energyRate: number;
+  starveDamage: number;
+  thirstDamage: number;
+  exposureDamage: number;
+  healRate: number;
+  mealValue: number; // fullness per food unit
+  carryBase: number;
+
+  // life history (years)
+  infantYears: number;
+  childYears: number;
+  maturityBase: number;
+  lifespanMin: number;
+  lifespanMax: number;
+  fertileEnd: number;
+  pregnancyDays: number;
+  birthGapYears: number;
+  lifespanMult: number; // scenario knob
+
+  // genetics
+  mutationSd: number;
+
+  // structures
+  hutWoodCost: number;
+  hutStore: number;
+  hutBuildTicks: number;
+  settlementMinHuts: number;
+  settlementLinkDist: number;
+}
+
+export const DEFAULT_CONFIG: SimConfig = {
+  seed: 1,
+  width: 256,
+  height: 256,
+
+  ticksPerDay: 20,
+  daysPerYear: 24,
+
+  seaLevel: 0.42,
+  riverSources: 60,
+  landBias: 0,
+  landFraction: 0.4,
+
+  foodRegrow: 0.11,
+  woodRegrow: 0.004,
+  winterDecay: 0.03,
+  growthMult: 1,
+
+  initialPop: 48,
+  initialGroups: 3,
+  maxAgents: 6000,
+
+  hungerRate: 1 / 110,
+  thirstRate: 1 / 70,
+  energyRate: 1 / 32,
+  starveDamage: 1 / 100,
+  thirstDamage: 1 / 50,
+  exposureDamage: 1 / 260,
+  healRate: 1 / 120,
+  mealValue: 0.25,
+  carryBase: 6,
+
+  infantYears: 2,
+  childYears: 9,
+  maturityBase: 14,
+  lifespanMin: 45,
+  lifespanMax: 85,
+  fertileEnd: 44,
+  pregnancyDays: 18,
+  birthGapYears: 1.6,
+  lifespanMult: 1,
+
+  mutationSd: 0.045,
+
+  hutWoodCost: 6,
+  hutStore: 40,
+  hutBuildTicks: 8,
+  settlementMinHuts: 3,
+  settlementLinkDist: 6,
+};
+
+export const ticksPerYear = (c: SimConfig) => c.ticksPerDay * c.daysPerYear;
+export const SEASON_NAMES = ['Spring', 'Summer', 'Autumn', 'Winter'] as const;

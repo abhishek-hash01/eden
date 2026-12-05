@@ -1,0 +1,165 @@
+import type { SimConfig } from './config';
+import type { RngState } from './rng';
+import type { World } from '../world/world';
+
+export const enum Act {
+  Idle = 0,
+  Wander = 1,
+  Drink = 2,
+  Forage = 3,
+  Eat = 4,
+  Sleep = 5,
+  GatherWood = 6,
+  Build = 7,
+  Socialize = 8,
+  Mate = 9,
+  Deposit = 10,
+  FetchFood = 11,
+  Migrate = 12,
+  Follow = 13,
+  Player = 14,
+}
+export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed'];
+export const ACT_COUNT = 15;
+
+export interface Relation { id: number; a: number } // affinity -1..1
+
+export interface Agent {
+  id: number;
+  name: string;
+  sex: 0 | 1; // 0 female, 1 male
+  alive: boolean;
+  x: number;
+  y: number;
+  born: number; // tick
+  gen: number; // generations from founders
+  genes: number[];
+  // needs, all 0..1 (1 = satisfied)
+  full: number;
+  water: number;
+  energy: number;
+  health: number;
+  social: number;
+  invFood: number;
+  invWood: number;
+  home: number; // structure id or -1
+  partner: number;
+  mother: number;
+  father: number;
+  children: number[];
+  dueTick: number; // pregnancy due tick, -1 if not pregnant
+  pregFather: number;
+  lastBirth: number;
+  // current action
+  act: Act;
+  tx: number;
+  ty: number;
+  targetId: number;
+  path: number[]; // tile indices, last element is the next step
+  work: number; // ticks of work remaining at the target
+  moveCd: number;
+  nextThink: number;
+  forageFail: number;
+  memFood: number[]; // remembered good foraging tiles
+  rel: Relation[];
+  scores: number[]; // last decision utilities, indexed by Act (for inspection)
+  controlled: boolean; // possessed by the player
+  skillForage: number;
+  skillBuild: number;
+}
+
+/** Permanent record of everyone who ever lived (genealogy). */
+export interface Person {
+  id: number;
+  name: string;
+  sex: 0 | 1;
+  born: number;
+  died: number; // tick, -1 while alive
+  cause: string;
+  mother: number;
+  father: number;
+  children: number[];
+  gen: number;
+  genes: number[];
+}
+
+export interface Structure {
+  id: number;
+  kind: 0; // 0 = hut
+  x: number;
+  y: number;
+  owners: number[];
+  food: number;
+  built: number;
+  settlement: number;
+  emptySince: number; // tick the last resident left, -1 while lived in
+}
+
+export interface Settlement {
+  id: number;
+  name: string;
+  founded: number;
+  x: number;
+  y: number;
+  huts: number;
+  pop: number;
+  peak: number;
+  ended: number; // tick abandoned, -1 while alive
+}
+
+export interface SimEvent {
+  t: number;
+  type: string;
+  a?: number; // agent id
+  b?: number; // other agent / settlement id
+  x?: number;
+  y?: number;
+  n?: number;
+  s?: string;
+  an?: string; // name of a, recorded at the time
+  bn?: string;
+}
+
+export interface YearStats {
+  year: number;
+  pop: number;
+  births: number;
+  deaths: number;
+  starved: number;
+  thirst: number;
+  oldAge: number;
+  exposure: number;
+  other: number;
+  huts: number;
+  settlements: number;
+  meanGenes: number[];
+  meanAge: number;
+}
+
+export interface Counters {
+  nextAgent: number;
+  nextStruct: number;
+  nextSettlement: number;
+  births: number;
+  deaths: number;
+  starved: number;
+  thirst: number;
+  oldAge: number;
+  exposure: number;
+  other: number;
+  structVersion: number;
+}
+
+export interface SimState {
+  cfg: SimConfig;
+  tick: number;
+  rng: RngState;
+  world: World;
+  agents: Agent[];
+  people: Map<number, Person>;
+  structures: Structure[];
+  settlements: Settlement[];
+  events: SimEvent[];
+  history: YearStats[];
+  c: Counters;
+}

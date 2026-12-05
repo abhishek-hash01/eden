@@ -1,0 +1,128 @@
+/// <reference lib="webworker" />
+// Hosts the simulation off the main thread. Rendering speed can never limit simulation speed.
+import { Simulation } from '../sim/sim';
+import { ticksPerYear } from '../sim/core/config';
+import { seasonOf } from '../sim/systems/vegetation';
+import { AGENT_STRIDE, FrameMsg, LayersMsg, StructView, ToWorker, WorldMsg } from './protocol';
+
+const ctx = self as unknown as DedicatedWorkerGlobalScope;
+
+let sim: Simulation | null = null;
+let tps = 8;
+let acc = 0;
+let last = performance.now();
+let evCursor = 0;
+let sentWorld = -1;
+let sentStruct = -1;
+let lastLayers = 0;
+let inspectId = -1;
+let tickWindow = 0;
+let windowStart = performance.now();
+let measuredTps = 0;
+let forceFrame = false;
+
+function postWorld() {
+  if (!sim) return;
+  const w = sim.s.world;
+  const msg: WorldMsg = {
+    t: 'world', w: w.w, h: w.h, seed: sim.s.cfg.seed, seaLevel: sim.s.cfg.seaLevel,
+    elev: w.elev.slice(), biome: w.biome.slice(), temp: w.temp.slice(), moist: w.moist.slice(), version: w.version,
+  };
+  ctx.postMessage(msg, [msg.elev.buffer, msg.biome.buffer, msg.temp.buffer, msg.moist.buffer]);
+  sentWorld = w.version;
+}
+
+function postLayers() {
+  if (!sim) return;
+  const w = sim.s.world;
+  const n = w.w * w.h;
+  const wood = new Uint8Array(n);
+  const food = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const wc = w.woodCap[i];
+    if (wc > 0) wood[i] = Math.min(3, Math.ceil((w.wood[i] / wc) * 3));
+    const fc = w.foodCap[i];
+    if (fc < 0.3) food[i] = 1;
+    else { const r = w.food[i] / fc; food[i] = r < 0.22 ? 0 : r < 0.72 ? 1 : 2; }
+  }
+  const msg: LayersMsg = { t: 'layers', wood, food };
+  ctx.postMessage(msg, [wood.buffer, food.buffer]);
+}
+
+function postFrame() {
+  if (!sim) return;
+  const s = sim.s;
+  if (s.world.version !== sentWorld) postWorld();
+  const now = performance.now();
+  if (now - lastLayers > 900) { lastLayers = now; postLayers(); }
+  const buf = new Float32Array(s.agents.length * AGENT_STRIDE);
+  const n = sim.writeAgents(buf);
+  const cfg = s.cfg;
+  const day = Math.floor(s.tick / cfg.ticksPerDay);
+  const msg: FrameMsg = {
+    t: 'frame', tick: s.tick, n, agents: buf,
+    stats: {
+      pop: s.agents.length, year: Math.floor(s.tick / ticksPerYear(cfg)), day: day % cfg.daysPerYear, season: seasonOf(cfg, s.tick),
+      tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths,
+    },
+    events: evCursor < s.events.length ? s.events.slice(evCursor, evCursor + 400) : [],
+  };
+  evCursor = Math.min(s.events.length, evCursor + 400);
+  if (s.c.structVersion !== sentStruct) {
+    sentStruct = s.c.structVersion;
+    msg.structs = s.structures.map((st): StructView => ({ id: st.id, x: st.x, y: st.y, settlement: st.settlement, food: st.food }));
+    msg.settlements = s.settlements.filter((v) => v.ended < 0);
+  }
+  if (inspectId >= 0) msg.inspect = sim.inspect(inspectId);
+  ctx.postMessage(msg, [buf.buffer]);
+}
+
+function loop() {
+  const now = performance.now();
+  const dt = Math.min(200, now - last);
+  last = now;
+  let ran = 0;
+  if (sim && tps > 0) {
+    if (tps === Infinity) {
+      while (performance.now() - now < 26) { sim.step(); ran++; }
+    } else {
+      acc += (dt * tps) / 1000;
+      let n = Math.floor(acc);
+      acc -= n;
+      while (n-- > 0 && performance.now() - now < 26) { sim.step(); ran++; }
+      if (n > 0) acc = 0; // cannot keep up; drop the backlog
+    }
+  }
+  tickWindow += ran;
+  if (now - windowStart > 500) {
+    measuredTps = (tickWindow * 1000) / (now - windowStart);
+    tickWindow = 0;
+    windowStart = now;
+  }
+  if (sim && (ran > 0 || forceFrame || tps === 0)) { forceFrame = false; postFrame(); }
+  setTimeout(loop, tps === 0 ? 100 : tps === Infinity ? 0 : 16);
+}
+
+ctx.onmessage = (e: MessageEvent<ToWorker>) => {
+  const m = e.data;
+  switch (m.t) {
+    case 'init':
+      sim = Simulation.create(m.cfg);
+      evCursor = 0; sentWorld = -1; sentStruct = -1; lastLayers = 0; acc = 0;
+      forceFrame = true;
+      break;
+    case 'speed':
+      tps = m.tps;
+      acc = 0;
+      break;
+    case 'cmd':
+      if (sim) { sim.applyCommand(m.cmd); forceFrame = true; lastLayers = 0; }
+      break;
+    case 'inspect':
+      inspectId = m.id;
+      forceFrame = true;
+      break;
+  }
+};
+
+loop();

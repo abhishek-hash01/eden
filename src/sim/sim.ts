@@ -1,0 +1,364 @@
+import { DEFAULT_CONFIG, SimConfig, ticksPerYear } from './core/config';
+import { rint, rnd, seedRng } from './core/rng';
+import { ACT_COUNT, ACT_NAMES, Act, Agent, Person, SimEvent, SimState, Structure, YearStats } from './core/state';
+import { GENE_COUNT, lifespanYears, maturityYears, randomGenome } from './agents/genome';
+import { personName } from './agents/names';
+import { decide } from './agents/brain';
+import { execute } from './agents/actions';
+import { daily, tickNeeds } from './agents/lifecycle';
+import { addRel, ageYears } from './agents/relations';
+import { Pathfinder } from './systems/pathfinding';
+import { seasonOf, stepVegetation } from './systems/vegetation';
+import { updateSettlements } from './systems/structures';
+import { Command, applyCommand } from './systems/divine';
+import { BIOME_NAMES, Biome, MOVE_COST } from './world/world';
+import { generateWorld } from './world/worldgen';
+
+export type { Command } from './systems/divine';
+
+const CELL = 8;
+
+export interface SpawnOpts {
+  x: number; y: number; sex: 0 | 1; genes: number[]; born: number;
+  mother: number; father: number; gen: number; home: number;
+}
+
+export interface PersonRef { id: number; name: string; alive: boolean }
+
+export interface InspectData {
+  id: number;
+  name: string;
+  sex: 0 | 1;
+  alive: boolean;
+  age: number;
+  cause: string;
+  gen: number;
+  x: number;
+  y: number;
+  biome: string;
+  full: number; water: number; energy: number; health: number; social: number;
+  invFood: number; invWood: number;
+  act: number;
+  actName: string;
+  scores: number[];
+  genes: number[];
+  lifespan: number;
+  maturity: number;
+  pregnantDays: number;
+  partner: PersonRef | null;
+  mother: PersonRef | null;
+  father: PersonRef | null;
+  children: PersonRef[];
+  friends: { ref: PersonRef; a: number }[];
+  home: { id: number; food: number; settlement: string } | null;
+  skillForage: number;
+  skillBuild: number;
+  controlled: boolean;
+}
+
+export class Simulation {
+  s: SimState;
+  byId = new Map<number, Agent>();
+  structById = new Map<number, Structure>();
+  pf: Pathfinder;
+  landSize = new Uint32Array(65536);
+  private grid: Agent[][] = [];
+  private gw: number;
+  private gh: number;
+  private anyDead = false;
+
+  constructor(state: SimState) {
+    this.s = state;
+    const { w, h } = state.world;
+    this.pf = new Pathfinder(w * h);
+    this.gw = Math.ceil(w / CELL);
+    this.gh = Math.ceil(h / CELL);
+    for (let i = 0; i < this.gw * this.gh; i++) this.grid.push([]);
+    for (const a of state.agents) this.byId.set(a.id, a);
+    for (const st of state.structures) this.structById.set(st.id, st);
+    this.recountLand();
+    this.rebuildGrid();
+  }
+
+  static create(partial: Partial<SimConfig> = {}): Simulation {
+    const cfg: SimConfig = { ...DEFAULT_CONFIG, ...partial };
+    const state: SimState = {
+      cfg,
+      tick: 0,
+      rng: seedRng((cfg.seed ^ 0x5eed1e) >>> 0),
+      world: generateWorld(cfg),
+      agents: [],
+      people: new Map(),
+      structures: [],
+      settlements: [],
+      events: [],
+      history: [],
+      c: { nextAgent: 1, nextStruct: 1, nextSettlement: 1, births: 0, deaths: 0, starved: 0, thirst: 0, oldAge: 0, exposure: 0, other: 0, structVersion: 1 },
+    };
+    const sim = new Simulation(state);
+    sim.seedPopulation();
+    return sim;
+  }
+
+  // ---------- caches ----------
+  recountLand() {
+    this.landSize.fill(0);
+    const land = this.s.world.landId;
+    for (let i = 0; i < land.length; i++) this.landSize[land[i]]++;
+  }
+
+  rebuildGrid() {
+    const grid = this.grid;
+    for (let i = 0; i < grid.length; i++) grid[i].length = 0;
+    const gw = this.gw;
+    for (const a of this.s.agents) if (a.alive) grid[((a.y / CELL) | 0) * gw + ((a.x / CELL) | 0)].push(a);
+  }
+
+  /** Visit living agents within Chebyshev distance r of (x, y). */
+  near(x: number, y: number, r: number, fn: (a: Agent) => void) {
+    const gx0 = Math.max(0, ((x - r) / CELL) | 0), gx1 = Math.min(this.gw - 1, ((x + r) / CELL) | 0);
+    const gy0 = Math.max(0, ((y - r) / CELL) | 0), gy1 = Math.min(this.gh - 1, ((y + r) / CELL) | 0);
+    for (let gy = gy0; gy <= gy1; gy++) {
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const cell = this.grid[gy * this.gw + gx];
+        for (let k = 0; k < cell.length; k++) {
+          const a = cell[k];
+          if (!a.alive) continue;
+          const dx = a.x - x, dy = a.y - y;
+          if (dx <= r && dx >= -r && dy <= r && dy >= -r) fn(a);
+        }
+      }
+    }
+  }
+
+  carerOf(a: Agent): Agent | undefined {
+    return this.byId.get(a.mother) ?? this.byId.get(a.father);
+  }
+
+  ev(e: SimEvent) {
+    this.s.events.push(e);
+  }
+
+  // ---------- population ----------
+  spawnAgent(o: SpawnOpts): Agent {
+    const s = this.s;
+    const id = s.c.nextAgent++;
+    const scores: number[] = [];
+    for (let k = 0; k < ACT_COUNT; k++) scores.push(0);
+    const a: Agent = {
+      id, name: personName(s.rng, o.sex), sex: o.sex, alive: true, x: o.x, y: o.y, born: o.born, gen: o.gen, genes: o.genes,
+      full: 0.8, water: 0.8, energy: 0.8, health: 1, social: 0.6, invFood: 0, invWood: 0,
+      home: o.home, partner: -1, mother: o.mother, father: o.father, children: [],
+      dueTick: -1, pregFather: -1, lastBirth: -1e9,
+      act: Act.Idle, tx: o.x, ty: o.y, targetId: -1, path: [], work: 0, moveCd: 0, nextThink: s.tick + 1 + (id % 8),
+      forageFail: 0, memFood: [], rel: [], scores, controlled: false, skillForage: 0, skillBuild: 0,
+    };
+    s.agents.push(a);
+    this.byId.set(id, a);
+    const p: Person = { id, name: a.name, sex: a.sex, born: a.born, died: -1, cause: '', mother: a.mother, father: a.father, children: a.children.slice(), gen: a.gen, genes: a.genes };
+    s.people.set(id, p);
+    return a;
+  }
+
+  kill(a: Agent, cause: string) {
+    if (!a.alive) return;
+    const s = this.s;
+    a.alive = false;
+    this.anyDead = true;
+    this.byId.delete(a.id);
+    const p = s.people.get(a.id)!;
+    p.died = s.tick;
+    p.cause = cause;
+    if (a.partner >= 0) { const q = this.byId.get(a.partner); if (q) q.partner = -1; }
+    if (a.home >= 0) {
+      const h = this.structById.get(a.home);
+      if (h) { const k = h.owners.indexOf(a.id); if (k >= 0) h.owners.splice(k, 1); }
+    }
+    s.c.deaths++;
+    if (cause === 'starvation') s.c.starved++;
+    else if (cause === 'thirst') s.c.thirst++;
+    else if (cause === 'old age') s.c.oldAge++;
+    else if (cause === 'exposure') s.c.exposure++;
+    else s.c.other++;
+    this.ev({ t: s.tick, type: 'death', a: a.id, an: a.name, s: cause, n: Math.floor(ageYears(s.cfg, a, s.tick)), x: a.x, y: a.y });
+  }
+
+  compact() {
+    if (!this.anyDead) return;
+    this.s.agents = this.s.agents.filter((a) => a.alive);
+    this.anyDead = false;
+  }
+
+  private seedPopulation() {
+    const s = this.s;
+    const cfg = s.cfg;
+    const world = s.world;
+    const { w, h } = world;
+    const cands: { j: number; v: number }[] = [];
+    for (let k = 0; k < 2500; k++) {
+      const x = 4 + rint(s.rng, w - 8), y = 4 + rint(s.rng, h - 8);
+      const j = y * w + x;
+      const b = world.biome[j];
+      if ((b !== Biome.Grass && b !== Biome.Forest) || this.landSize[world.landId[j]] < 500 || world.waterDist[j] > 3 || world.temp[j] < 0.38) continue;
+      let v = 0;
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) v += world.foodCap[j + dy * w + dx];
+      cands.push({ j, v });
+    }
+    cands.sort((a, b) => b.v - a.v || a.j - b.j);
+    const sites: number[] = [];
+    for (let sep = 34; sep >= 0 && sites.length < cfg.initialGroups; sep -= 17) {
+      for (const c of cands) {
+        if (sites.length >= cfg.initialGroups) break;
+        const x = c.j % w, y = (c.j / w) | 0;
+        if (sites.every((o) => Math.max(Math.abs((o % w) - x), Math.abs(((o / w) | 0) - y)) >= sep) && sites.indexOf(c.j) < 0) sites.push(c.j);
+      }
+    }
+    if (sites.length === 0) return;
+    const per = Math.ceil(cfg.initialPop / sites.length);
+    const tpy = ticksPerYear(cfg);
+    for (const site of sites) {
+      const sx = site % w, sy = (site / w) | 0;
+      const group: Agent[] = [];
+      for (let m = 0; m < per; m++) {
+        for (let tries = 0; tries < 20; tries++) {
+          const x = sx + rint(s.rng, 7) - 3, y = sy + rint(s.rng, 7) - 3;
+          const j = y * w + x;
+          if (x < 0 || y < 0 || x >= w || y >= h || MOVE_COST[world.biome[j]] === 0 || world.landId[j] !== world.landId[site]) continue;
+          const age = 16 + rnd(s.rng) * 12;
+          group.push(this.spawnAgent({ x, y, sex: (m % 2) as 0 | 1, genes: randomGenome(s.rng), born: -Math.round(age * tpy), mother: -1, father: -1, gen: 0, home: -1 }));
+          break;
+        }
+      }
+      for (const a of group) for (const b of group) if (a !== b) addRel(a, b.id, 0.12);
+    }
+  }
+
+  // ---------- simulation step ----------
+  step() {
+    const s = this.s;
+    const cfg = s.cfg;
+    const tick = ++s.tick;
+    stepVegetation(s.world, cfg, tick);
+    this.rebuildGrid();
+    const season = seasonOf(cfg, tick);
+    const tpd = cfg.ticksPerDay;
+    const tpy = ticksPerYear(cfg);
+    const infantTicks = cfg.infantYears * tpy;
+    const agents = s.agents;
+    const n = agents.length; // newborns act from the next tick
+    for (let k = 0; k < n; k++) {
+      const a = agents[k];
+      if (!a.alive) continue;
+      if (!tickNeeds(this, a, season)) continue;
+      if ((tick + a.id) % tpd === 0 && !daily(this, a)) continue;
+      if (tick - a.born < infantTicks) continue; // infants are carried
+      if (a.controlled) continue;
+      if (tick >= a.nextThink) decide(this, a);
+      execute(this, a);
+    }
+    this.compact();
+    if (tick % 100 === 0) updateSettlements(this);
+    if (tick % tpy === 0) this.yearEnd();
+  }
+
+  private yearEnd() {
+    const s = this.s;
+    const c = s.c;
+    const mean: number[] = [];
+    for (let g = 0; g < GENE_COUNT; g++) mean.push(0);
+    let ageSum = 0;
+    for (const a of s.agents) {
+      for (let g = 0; g < GENE_COUNT; g++) mean[g] += a.genes[g];
+      ageSum += ageYears(s.cfg, a, s.tick);
+    }
+    const n = Math.max(1, s.agents.length);
+    for (let g = 0; g < GENE_COUNT; g++) mean[g] /= n;
+    const ys: YearStats = {
+      year: Math.floor(s.tick / ticksPerYear(s.cfg)), pop: s.agents.length, births: c.births, deaths: c.deaths,
+      starved: c.starved, thirst: c.thirst, oldAge: c.oldAge, exposure: c.exposure, other: c.other,
+      huts: s.structures.length, settlements: s.settlements.filter((v) => v.ended < 0).length, meanGenes: mean, meanAge: ageSum / n,
+    };
+    s.history.push(ys);
+    c.births = c.deaths = c.starved = c.thirst = c.oldAge = c.exposure = c.other = 0;
+  }
+
+  applyCommand(cmd: Command) {
+    applyCommand(this, cmd);
+  }
+
+  // ---------- views ----------
+  private ref(id: number): PersonRef | null {
+    const p = this.s.people.get(id);
+    return p ? { id, name: p.name, alive: p.died < 0 } : null;
+  }
+
+  inspect(id: number): InspectData | null {
+    const s = this.s;
+    const a = this.byId.get(id);
+    if (!a) return null;
+    const cfg = s.cfg;
+    const world = s.world;
+    const home = a.home >= 0 ? this.structById.get(a.home) : undefined;
+    const set = home && home.settlement >= 0 ? s.settlements.find((v) => v.id === home.settlement) : undefined;
+    const friends = a.rel.slice().sort((x, y) => y.a - x.a).slice(0, 6)
+      .map((r) => ({ ref: this.ref(r.id), a: r.a })).filter((r) => r.ref !== null) as { ref: PersonRef; a: number }[];
+    return {
+      id, name: a.name, sex: a.sex, alive: true, age: ageYears(cfg, a, s.tick), cause: '', gen: a.gen, x: a.x, y: a.y,
+      biome: BIOME_NAMES[world.biome[a.y * world.w + a.x]],
+      full: a.full, water: a.water, energy: a.energy, health: a.health, social: a.social,
+      invFood: a.invFood, invWood: a.invWood, act: a.act, actName: ACT_NAMES[a.act], scores: a.scores.slice(), genes: a.genes.slice(),
+      lifespan: lifespanYears(cfg, a.genes), maturity: maturityYears(cfg, a.genes),
+      pregnantDays: a.dueTick >= 0 ? Math.max(0, Math.ceil((a.dueTick - s.tick) / cfg.ticksPerDay)) : -1,
+      partner: a.partner >= 0 ? this.ref(a.partner) : null,
+      mother: this.ref(a.mother), father: this.ref(a.father),
+      children: a.children.map((c) => this.ref(c)).filter((c) => c !== null) as PersonRef[],
+      friends,
+      home: home ? { id: home.id, food: home.food, settlement: set ? set.name : '' } : null,
+      skillForage: a.skillForage, skillBuild: a.skillBuild, controlled: a.controlled,
+    };
+  }
+
+  /** Packs living agents into buf (stride 9: id, x, y, stage, sex, skin, hair, act, settlement). Returns the count written. */
+  writeAgents(buf: Float32Array): number {
+    const s = this.s;
+    const cfg = s.cfg;
+    const tpy = ticksPerYear(cfg);
+    let o = 0;
+    for (const a of s.agents) {
+      if (o + 9 > buf.length) break;
+      const age = (s.tick - a.born) / tpy;
+      buf[o++] = a.id;
+      buf[o++] = a.x;
+      buf[o++] = a.y;
+      buf[o++] = age < cfg.infantYears ? 0 : age < cfg.childYears ? 1 : age < 50 ? 2 : 3;
+      buf[o++] = a.sex;
+      buf[o++] = a.genes[10];
+      buf[o++] = a.genes[11];
+      buf[o++] = a.act === Act.Sleep && a.path.length === 0 ? -1 : a.act;
+      const home = a.home >= 0 ? this.structById.get(a.home) : undefined;
+      buf[o++] = home ? home.settlement : -1;
+    }
+    return o / 9;
+  }
+
+  /** Order-sensitive digest of the whole simulation state, for determinism tests. */
+  hash(): number {
+    const s = this.s;
+    let h = 2166136261;
+    const mix = (v: number) => { h = Math.imul(h ^ (v | 0), 16777619); };
+    mix(s.tick);
+    for (let k = 0; k < 4; k++) mix(s.rng[k]);
+    for (const a of s.agents) {
+      mix(a.id); mix(a.x); mix(a.y); mix(a.act);
+      mix(a.full * 1e6); mix(a.water * 1e6); mix(a.energy * 1e6); mix(a.health * 1e6);
+      mix(a.invFood * 1e4); mix(a.partner); mix(a.home);
+    }
+    const food = s.world.food;
+    let fs = 0;
+    for (let i = 0; i < food.length; i++) fs += food[i];
+    mix(fs * 100);
+    mix(s.structures.length);
+    mix(s.people.size);
+    return h >>> 0;
+  }
+}

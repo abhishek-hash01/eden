@@ -1,0 +1,299 @@
+import { ACT_COUNT, Act, Agent } from '../core/state';
+import { rnd, rint } from '../core/rng';
+import { Biome, NO_WATER } from '../world/world';
+import type { Simulation } from '../sim';
+import { G, carryOf, maturityYears, sightOf } from './genome';
+import { ageYears, canConceive, cheb, closeKin, eligible, getRel } from './relations';
+import { pickHutSite } from '../systems/structures';
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/** Best visible foraging tile, or a remembered one. -1 if none. */
+function findFood(sim: Simulation, a: Agent, sight: number): number {
+  const wd = sim.s.world;
+  const { w, h, food, foodCap, landId } = wd;
+  const land = landId[a.y * w + a.x];
+  let best = -1;
+  let bv = 0;
+  const y0 = Math.max(0, a.y - sight), y1 = Math.min(h - 1, a.y + sight);
+  const x0 = Math.max(0, a.x - sight), x1 = Math.min(w - 1, a.x + sight);
+  for (let y = y0; y <= y1; y++) {
+    const dy = y > a.y ? y - a.y : a.y - y;
+    for (let x = x0; x <= x1; x++) {
+      const j = y * w + x;
+      const f = food[j];
+      if (f < 0.3 || landId[j] !== land) continue;
+      const dx = x > a.x ? x - a.x : a.x - x;
+      const v = f / (1 + 0.3 * (dx > dy ? dx : dy));
+      if (v > bv) { bv = v; best = j; }
+    }
+  }
+  if (best >= 0) return best;
+  // Nothing in sight: fall back on memory. The agent believes the place is as rich as it usually is.
+  for (let k = a.memFood.length - 1; k >= 0; k--) {
+    const j = a.memFood[k];
+    const mx = j % w, my = (j / w) | 0;
+    const d = cheb(a.x, a.y, mx, my);
+    if (d <= sight || landId[j] !== land) { a.memFood.splice(k, 1); continue; } // seen to be empty, or cut off
+    const v = (foodCap[j] * 0.5) / (1 + 0.1 * d);
+    if (v > bv) { bv = v; best = j; }
+  }
+  return best;
+}
+
+function findWood(sim: Simulation, a: Agent, sight: number): number {
+  const { w, h, wood, landId } = sim.s.world;
+  const land = landId[a.y * w + a.x];
+  const r = sight + 4; // trees are visible from farther away than berries
+  let best = -1;
+  let bv = 0;
+  const y0 = Math.max(0, a.y - r), y1 = Math.min(h - 1, a.y + r);
+  const x0 = Math.max(0, a.x - r), x1 = Math.min(w - 1, a.x + r);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const j = y * w + x;
+      if (wood[j] < 1 || landId[j] !== land) continue;
+      const v = wood[j] / (1 + 0.5 * cheb(a.x, a.y, x, y));
+      if (v > bv) { bv = v; best = j; }
+    }
+  }
+  return best;
+}
+
+let companionEligible = false;
+function findCompanion(sim: Simulation, a: Agent, sight: number, adult: boolean): Agent | undefined {
+  const s = sim.s;
+  let best: Agent | undefined;
+  let bv = -Infinity;
+  companionEligible = false;
+  sim.near(a.x, a.y, sight, (b) => {
+    if (b === a || !b.alive) return;
+    if (ageYears(s.cfg, b, s.tick) < s.cfg.infantYears) return;
+    const el = adult && eligible(s.cfg, a, b, s.tick);
+    const v = getRel(a, b.id) + (closeKin(a, b) || b.id === a.partner ? 0.2 : 0) + (el ? 0.5 : 0) - 0.03 * cheb(a.x, a.y, b.x, b.y);
+    if (v > bv) { bv = v; best = b; companionEligible = el; }
+  });
+  return best;
+}
+
+function wanderTarget(sim: Simulation, a: Agent, minR: number, maxR: number, preferLush: boolean): number {
+  const s = sim.s;
+  const { w, h, landId, waterDist, foodCap, biome } = s.world;
+  const land = landId[a.y * w + a.x];
+  let best = -1;
+  let bv = -Infinity;
+  const tries = preferLush ? 10 : 5;
+  for (let k = 0; k < tries; k++) {
+    const dx = rint(s.rng, maxR * 2 + 1) - maxR;
+    const dy = rint(s.rng, maxR * 2 + 1) - maxR;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < minR) continue;
+    const x = a.x + dx, y = a.y + dy;
+    if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
+    const j = y * w + x;
+    if (landId[j] !== land || biome[j] === Biome.River) continue;
+    let v = rnd(s.rng);
+    if (preferLush) v += foodCap[j] * 0.5 + (waterDist[j] <= 6 ? 1.5 : waterDist[j] === NO_WATER ? -5 : 0);
+    if (v > bv) { bv = v; best = j; }
+  }
+  return best;
+}
+
+function setAction(sim: Simulation, a: Agent, act: Act, target: number, targetId: number, budget: number) {
+  const w = sim.s.world.w;
+  a.act = act;
+  a.targetId = targetId;
+  a.work = 0;
+  a.tx = target % w;
+  a.ty = (target / w) | 0;
+  const here = a.y * w + a.x;
+  a.path = target === here ? [] : sim.pf.find(sim.s.world, here, target, budget);
+}
+
+/**
+ * Utility AI. Every candidate action gets a score from the agent's needs, its heritable weights
+ * and what it can perceive or remember; the best one wins. Scores are kept on the agent for inspection.
+ */
+export function decide(sim: Simulation, a: Agent) {
+  const s = sim.s;
+  const cfg = s.cfg;
+  const world = s.world;
+  const W = world.w;
+  const here = a.y * W + a.x;
+  const tick = s.tick;
+  const g = a.genes;
+  const age = ageYears(cfg, a, tick);
+  const isChild = age < cfg.childYears;
+  const adult = age >= maturityYears(cfg, g);
+  const sight = sightOf(g);
+  const sc = a.scores;
+  for (let k = 0; k < ACT_COUNT; k++) sc[k] = 0;
+
+  const caut = g[G.Caution];
+  const dH = 1 - a.full, dT = 1 - a.water, dE = 1 - a.energy;
+  const uH = dH * (caut + (1 - caut) * dH);
+  const uT = dT * (caut + (1 - caut) * dT);
+  const carry = carryOf(cfg, g) * (isChild ? 0.4 : 1);
+  const home = a.home >= 0 ? sim.structById.get(a.home) : undefined;
+  const carer = isChild ? sim.carerOf(a) : undefined;
+  const comfort = Math.min(a.full, a.water);
+
+  // --- thirst ---
+  const wdist = world.waterDist[here];
+  if (wdist !== NO_WATER) sc[Act.Drink] = uT * 1.35 * (1 + Math.min(1, wdist / 40));
+
+  // --- hunger ---
+  let fetchFrom = -1; // agent id to take food from (children), or -1 = home store
+  if (a.invFood > 0.05) sc[Act.Eat] = uH * 1.5;
+  else if (carer && carer.invFood > 1 && cheb(a.x, a.y, carer.x, carer.y) <= sight) { sc[Act.FetchFood] = uH * 1.3; fetchFrom = carer.id; }
+  else if (home && home.food > 0.5) sc[Act.FetchFood] = (uH * 1.25) / (1 + cheb(a.x, a.y, home.x, home.y) / 30);
+
+  let dependents = 0;
+  if (!isChild) for (let k = 0; k < a.children.length; k++) {
+    const c = sim.byId.get(a.children[k]);
+    if (c && ageYears(cfg, c, tick) < cfg.childYears) dependents++;
+  }
+  let foodTarget = -1;
+  let noFoodSeen = false;
+  if (a.invFood < carry - 0.05) {
+    const wantInv = Math.min(carry, carry * (0.3 + 0.7 * g[G.Industry]) + dependents * 3 * g[G.Nurture]);
+    let hoard = clamp01((wantInv - a.invFood) / wantInv) * 0.4;
+    if (home && !isChild) {
+      const sw = cfg.hutStore * (0.25 + 0.75 * g[G.Industry]);
+      hoard = Math.max(hoard, clamp01((sw - home.food) / sw) * (0.2 + 0.3 * g[G.Industry]));
+    }
+    const fs = Math.max(uH * 1.15, hoard * comfort);
+    if (fs > 0.05) {
+      foodTarget = findFood(sim, a, sight);
+      if (foodTarget >= 0) sc[Act.Forage] = fs;
+      else { noFoodSeen = true; if (uH > 0.3) a.forageFail++; }
+    }
+  }
+
+  // --- rest ---
+  const tod = (tick % cfg.ticksPerDay) / cfg.ticksPerDay;
+  const night = tod > 0.72 || tod < 0.2;
+  // Exhaustion is never lethal, so rest is capped below the scores that fatal thirst or hunger reach.
+  sc[Act.Sleep] = dE * (0.3 + 0.5 * dE) + (night && dE > 0.25 ? 0.2 : 0);
+  if (a.act === Act.Sleep && a.energy < 0.95) sc[Act.Sleep] = Math.max(sc[Act.Sleep], 0.5);
+
+  // --- shelter and storage ---
+  let woodTarget = -1;
+  if (!isChild) {
+    const ownsHome = home !== undefined && home.owners.indexOf(a.id) >= 0;
+    if (adult && !ownsHome) {
+      if (a.invWood >= cfg.hutWoodCost) sc[Act.Build] = 0.1 + 0.6 * comfort;
+      else {
+        woodTarget = findWood(sim, a, sight);
+        if (woodTarget >= 0) sc[Act.GatherWood] = (0.22 + 0.33 * g[G.Industry]) * (a.partner >= 0 ? 1.3 : 0.75) * comfort;
+      }
+    }
+    if (home && a.invFood > 3 && a.invFood >= carry * 0.8 && home.food < cfg.hutStore - 1) sc[Act.Deposit] = 0.3 + 0.3 * g[G.Industry];
+  }
+
+  // --- company ---
+  const friend = findCompanion(sim, a, sight, adult);
+  const friendEligible = companionEligible;
+  if (friend) sc[Act.Socialize] = (1 - a.social) * (0.25 + 0.75 * g[G.Social]) * 0.85 + (friendEligible ? 0.15 : 0);
+
+  let mate: Agent | undefined;
+  if (adult && a.partner >= 0) {
+    mate = sim.byId.get(a.partner);
+    if (mate && canConceive(cfg, a, mate, tick) && cheb(a.x, a.y, mate.x, mate.y) <= sight + 4) {
+      // Couples want children when the household has food put by, not in lean times.
+      const stores = a.invFood + mate.invFood + (home ? home.food : 0);
+      sc[Act.Mate] = 0.42 * (0.5 + g[G.Fertility]) * comfort * clamp01(stores / 6);
+    }
+  }
+
+  // --- movement ---
+  if (isChild && carer) {
+    const d = cheb(a.x, a.y, carer.x, carer.y);
+    if (d > 2) sc[Act.Follow] = 0.3 + Math.min(0.5, d * 0.05);
+  }
+  sc[Act.Wander] = 0.06 + 0.1 * g[G.Wander] + (noFoodSeen ? uH * 0.6 : 0);
+  if (!isChild) sc[Act.Migrate] = Math.min(1, a.forageFail / 5) * (0.45 + 0.55 * g[G.Wander]);
+
+  // --- choose ---
+  let best = Act.Idle;
+  let bs = 0.02;
+  for (let k = 1; k < ACT_COUNT; k++) {
+    let v = sc[k];
+    if (v <= 0) continue;
+    if (k === a.act) v *= 1.2; // commitment
+    v *= 1 + 0.06 * rnd(s.rng);
+    if (v > bs) { bs = v; best = k as Act; }
+  }
+  a.nextThink = tick + 8;
+
+  // Keep going if the same long-running action is still valid.
+  if (best === a.act) {
+    if (best === Act.Sleep || best === Act.Build || best === Act.Migrate || best === Act.Deposit || best === Act.Drink || best === Act.Wander) return;
+    if (best === Act.Forage && world.food[a.ty * W + a.tx] >= 0.3) return;
+    if (best === Act.GatherWood && world.wood[a.ty * W + a.tx] >= 0.3) return;
+  }
+
+  switch (best) {
+    case Act.Drink:
+      a.act = Act.Drink; a.path = []; a.targetId = -1; a.work = 0;
+      break;
+    case Act.Eat:
+      a.act = Act.Eat; a.path = []; a.targetId = -1; a.work = 0;
+      break;
+    case Act.FetchFood: {
+      const t = fetchFrom >= 0 ? sim.byId.get(fetchFrom) : undefined;
+      if (t) setAction(sim, a, Act.FetchFood, t.y * W + t.x, t.id, 600);
+      else if (home) setAction(sim, a, Act.FetchFood, home.y * W + home.x, -1, 1500);
+      break;
+    }
+    case Act.Forage:
+      setAction(sim, a, Act.Forage, foodTarget, -1, 1200);
+      break;
+    case Act.Sleep: {
+      const goHome = home !== undefined && cheb(a.x, a.y, home.x, home.y) <= 12;
+      setAction(sim, a, Act.Sleep, goHome ? home!.y * W + home!.x : here, -1, 1200);
+      break;
+    }
+    case Act.GatherWood:
+      setAction(sim, a, Act.GatherWood, woodTarget, -1, 1200);
+      break;
+    case Act.Build: {
+      const site = pickHutSite(sim, a);
+      if (site >= 0) setAction(sim, a, Act.Build, site, -1, 1200);
+      else { a.act = Act.Wander; const t = wanderTarget(sim, a, 3, 10, true); if (t >= 0) setAction(sim, a, Act.Wander, t, -1, 800); }
+      break;
+    }
+    case Act.Socialize:
+      setAction(sim, a, Act.Socialize, friend!.y * W + friend!.x, friend!.id, 600);
+      break;
+    case Act.Mate:
+      setAction(sim, a, Act.Mate, mate!.y * W + mate!.x, mate!.id, 800);
+      break;
+    case Act.Deposit:
+      setAction(sim, a, Act.Deposit, home!.y * W + home!.x, -1, 1500);
+      break;
+    case Act.Follow:
+      setAction(sim, a, Act.Follow, carer!.y * W + carer!.x, carer!.id, 600);
+      break;
+    case Act.Migrate: {
+      const t = wanderTarget(sim, a, 18, 44, true);
+      if (t >= 0) {
+        setAction(sim, a, Act.Migrate, t, -1, 2400);
+        // A partner close by comes along.
+        if (mate === undefined && a.partner >= 0) mate = sim.byId.get(a.partner);
+        if (mate && !mate.controlled && cheb(a.x, a.y, mate.x, mate.y) <= 12 && mate.act !== Act.Migrate) {
+          setAction(sim, mate, Act.Migrate, t, -1, 2400);
+          mate.nextThink = tick + 8;
+        }
+      } else a.act = Act.Idle;
+      break;
+    }
+    case Act.Wander: {
+      const t = wanderTarget(sim, a, 2, sight + 3, false);
+      if (t >= 0) setAction(sim, a, Act.Wander, t, -1, 600);
+      else a.act = Act.Idle;
+      break;
+    }
+    default:
+      a.act = Act.Idle; a.path = [];
+  }
+}
