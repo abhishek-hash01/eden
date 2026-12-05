@@ -172,7 +172,7 @@ if (which !== 'reel') {
   demoY('10_descend', 0, 20.7, 1, 'descend into a person');
   demoY('11_world', 0, 58.4, 1.5, 'the map, then the largest settlement in 3D');
   demoY('12_leave', 0, 15.5, 1, 'leave the world: it is saved, Continue is there');
-  card('y', 1920, 1080, 4, [['E D E N', 'ge', 130, GOLD, 340], ['Free, in your browser. Your worlds stay on your device.', 'sb', 40, INK, 540], ['Link in the description', 'sb', 34, DIM, 630]], 'end card');
+  card('y', 1920, 1080, 4, [['E D E N', 'ge', 130, GOLD, 340], ['Free, in your browser. Your worlds stay on your device.', 'sb', 40, INK, 540], ['abhishek-hash01.github.io/eden', 'sb', 40, GOLD, 640]], 'end card');
   finish('EDEN_youtube');
 }
 
@@ -194,6 +194,6 @@ if (which !== 'youtube') {
   demoR('06b_summary', 30, 37, 1.75, 'the summary');
   demoR('10_descend', 4, 14, 2.5, 'descend');
   demoR('11_world', 40, 60, 4, 'the world', 'Nothing here was scripted');
-  card('r', 1080, 1920, 3, [['E D E N', 'ge', 150, GOLD, 700], ['Free in your browser', 'sb', 56, INK, 920], ['Link in bio', 'sb', 44, DIM, 1020]], 'end card');
+  card('r', 1080, 1920, 3, [['E D E N', 'ge', 150, GOLD, 700], ['Free in your browser', 'sb', 56, INK, 920], ['abhishek-hash01.github.io/eden', 'sb', 46, GOLD, 1030], ['Link in bio', 'sb', 40, DIM, 1120]], 'end card');
   finish('EDEN_reel');
 }
