@@ -27,13 +27,14 @@ export const SPEED_LABELS = ['❚❚', '1×', '4×', '16×', 'MAX'];
 export interface ChronLine { t: number; year: number; text: string; kind: string; routine: boolean; x?: number; y?: number; a?: number; b?: number }
 
 const ROUTINE = new Set(['birth', 'death', 'bond', 'hut', 'stillbirth']);
+const KNOW: Record<string, string> = { farming: 'farming', storage: 'storing food', tools: 'stone tools' };
 
 /** Chronicle text. Every line is rendered from one real simulation event; nothing here is invented. */
 export function describe(e: SimEvent): string {
   switch (e.type) {
     case 'first':
       return e.s === 'birth' ? `${e.an} is born: the first child of this world.` : e.s === 'death' ? `${e.an} is the first to die, of ${e.bn}, aged ${e.n}.`
-        : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : `${e.an} raises the first hut.`;
+        : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : e.s === 'field' ? `${e.an} puts seed in the ground: the first sown field.` : `${e.an} raises the first hut.`;
     case 'founded': return `The settlement of ${e.s} is founded.`;
     case 'abandoned': return `${e.s} lies abandoned. At its height ${e.n} lived there.`;
     case 'merged': return `${e.s} and ${e.bn} have grown together. They are one settlement now, called ${e.bn}.`;
@@ -53,6 +54,12 @@ export function describe(e: SimEvent): string {
     case 'bond': return `${e.an} and ${e.bn} become partners.`;
     case 'hut': return `${e.an} builds a hut.`;
     case 'stillbirth': return 'A starving mother loses her child.';
+    case 'discovery': {
+      const what = e.s === 'farming' ? 'that seed put in the ground grows where it is put' : e.s === 'storage' ? 'how to keep food from spoiling' : 'how to shape stone into tools';
+      return e.n === 0 ? `${e.an} discovers ${what}. No one alive knew it.` : `${e.an} works out alone ${what}.`;
+    }
+    case 'lost': return `${e.an} dies, and the knowledge of ${KNOW[e.s ?? ''] ?? e.s} dies with them. No one alive remembers it.`;
+    case 'common': return `Half the world now knows ${KNOW[e.s ?? ''] ?? e.s}.`;
   }
   return '';
 }
@@ -257,7 +264,7 @@ export class Game {
   private logEvent(e: SimEvent, pop: number, bulk: boolean) {
     const text = describe(e);
     if (!text) return;
-    const routine = ROUTINE.has(e.type);
+    const routine = ROUTINE.has(e.type) || (e.type === 'discovery' && (e.n ?? 0) > 0); // repeat discoveries are kept with the births and deaths
     const line: ChronLine = { t: e.t, year: Math.floor(e.t / 480) + 1, text, kind: e.type === 'first' ? 'founded' : e.type, routine, x: e.x, y: e.y, a: e.a, b: e.b };
     if (routine) { this.routine.push(line); if (this.routine.length > 1500) this.routine.splice(0, 300); }
     else { this.chronicle.push(line); if (this.chronicle.length > 4000) this.chronicle.splice(0, 500); }
@@ -336,7 +343,7 @@ export class Game {
       if (k === '=' || k === '+') { this.setSpeed(this.speed + 1); return; }
       if (k === '-') { this.setSpeed(this.speed - 1); return; }
       if (this.mortalId >= 0) {
-        const map: Record<string, MortalDo> = { e: 'gather', q: 'drink', r: 'rest', f: 'eat', t: 'talk', g: 'mate', b: 'build', x: 'store' };
+        const map: Record<string, MortalDo> = { e: 'gather', q: 'drink', r: 'rest', f: 'eat', t: 'talk', g: 'mate', b: 'build', x: 'store', c: 'sow' };
         if (k === 'escape') this.release();
         else if (map[k] && !e.repeat) this.mortal(map[k]);
         return;

@@ -4,7 +4,9 @@ import { Biome, NO_WATER } from '../world/world';
 import type { Simulation } from '../sim';
 import { G, carryOf, maturityYears, sightOf } from './genome';
 import { ageYears, canConceive, cheb, closeKin, eligible, getRel } from './relations';
-import { pickHutSite } from '../systems/structures';
+import { pickHutSite, storeCap } from '../systems/structures';
+import { fieldNeed, findField } from '../systems/farming';
+import { seasonOf } from '../systems/vegetation';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -158,7 +160,7 @@ export function decide(sim: Simulation, a: Agent) {
     const wantInv = Math.min(carry, carry * (0.3 + 0.7 * g[G.Industry]) + dependents * 3 * g[G.Nurture]);
     let hoard = clamp01((wantInv - a.invFood) / wantInv) * 0.4;
     if (home && !isChild) {
-      const sw = cfg.hutStore * (0.25 + 0.75 * g[G.Industry]);
+      const sw = storeCap(sim, home) * (0.25 + 0.75 * g[G.Industry]);
       hoard = Math.max(hoard, clamp01((sw - home.food) / sw) * (0.2 + 0.3 * g[G.Industry]));
     }
     const fs = Math.max(uH * 1.15, hoard * comfort);
@@ -187,7 +189,14 @@ export function decide(sim: Simulation, a: Agent) {
         if (woodTarget >= 0) sc[Act.GatherWood] = (0.22 + 0.33 * g[G.Industry]) * (a.partner >= 0 ? 1.3 : 0.75) * comfort;
       }
     }
-    if (home && a.invFood > 3 && a.invFood >= carry * 0.8 && home.food < cfg.hutStore - 1) sc[Act.Deposit] = 0.3 + 0.3 * g[G.Industry];
+    if (home && a.invFood > 3 && a.invFood >= carry * 0.8 && home.food < storeCap(sim, home) - 1) sc[Act.Deposit] = 0.3 + 0.3 * g[G.Industry];
+  }
+
+  // --- fields: only for those who know how, with seed to spare, outside winter ---
+  let sowTarget = -1;
+  if (!isChild && home && (a.know & 1) && a.invFood >= cfg.sowSeed + 1 && comfort > 0.45 && seasonOf(cfg, tick) !== 3) {
+    sowTarget = findField(sim, a, home);
+    if (sowTarget >= 0) sc[Act.Sow] = (0.24 + 0.3 * g[G.Industry]) * comfort * (0.4 + 0.6 * fieldNeed);
   }
 
   // --- company ---
@@ -227,7 +236,7 @@ export function decide(sim: Simulation, a: Agent) {
 
   // Keep going if the same long-running action is still valid.
   if (best === a.act) {
-    if (best === Act.Sleep || best === Act.Build || best === Act.Migrate || best === Act.Deposit || best === Act.Drink || best === Act.Wander) return;
+    if (best === Act.Sleep || best === Act.Build || best === Act.Migrate || best === Act.Deposit || best === Act.Drink || best === Act.Wander || best === Act.Sow) return;
     if (best === Act.Forage && world.food[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.GatherWood && world.wood[a.ty * W + a.tx] >= 0.3) return;
   }
@@ -270,6 +279,9 @@ export function decide(sim: Simulation, a: Agent) {
       break;
     case Act.Deposit:
       setAction(sim, a, Act.Deposit, home!.y * W + home!.x, -1, 1500);
+      break;
+    case Act.Sow:
+      setAction(sim, a, Act.Sow, sowTarget, -1, 600);
       break;
     case Act.Follow:
       setAction(sim, a, Act.Follow, carer!.y * W + carer!.x, carer!.id, 600);

@@ -18,6 +18,7 @@ export interface WorldView {
   moist: Float32Array;
   wood: Uint8Array;
   food: Uint8Array;
+  farm: Uint8Array;
 }
 
 const hex = (s: string) => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
@@ -35,6 +36,9 @@ const HILL = ramp('#66714a', '#768154', '#86905f', '#97a06c', '#a9b07b');
 const MOUNTAIN = ramp('#4b4852', '#5d5a63', '#716e76', '#88858b', '#a3a0a5');
 const SNOW = ramp('#aebbd0', '#c4cfe0', '#d8e1ec', '#e9eff6', '#ffffff');
 const DIRT = ramp('#705d3c', '#806b45', '#8f7a50', '#9e895c', '#ac9768');
+const SOIL = ramp('#5b4630', '#6a5338', '#7a6142');
+const SPROUT = ramp('#5f8f3a', '#79a846', '#93bd55');
+const CROP = ramp('#b9962f', '#d4b23c', '#ecd05a');
 const FLOWERS = ramp('#f4f1e4', '#f2d44e', '#e98aa8', '#c9a6ee');
 
 const LAND_RAMPS = [WATER, WATER, FRESH, FRESH, SAND, GRASS, FOREST, DRY, TUNDRA, HILL, MOUNTAIN, SNOW];
@@ -108,6 +112,18 @@ export function paintChunk(v: WorldView, cx: number, cy: number, img: ImageData)
       const b = biome[ti];
       const n = hash2(seed + 5, wx, wy);
       let col: number[];
+      // A sown field: square-edged, furrowed, and coloured by how much is actually growing on it.
+      const qx = (wx / TS) | 0, qy = (wy / TS) | 0;
+      const sq = qy * w + qx;
+      if (v.farm[sq] === 1) {
+        const level = v.food[sq];
+        const furrow = ((hash2(seed + 91, qx, qy) < 0.5 ? wx : wy) & 1) === 0;
+        const shade = n < 0.25 ? 0 : n < 0.8 ? 1 : 2;
+        col = furrow ? SOIL[shade === 2 ? 1 : 0] : level === 0 ? SOIL[2] : level === 1 ? SPROUT[shade] : CROP[shade];
+        const o = (py * CPX + px) * 4;
+        d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255;
+        continue;
+      }
       if (b <= Biome.Ocean) {
         const depth = (sea - elev[ti]) / sea;
         let idx = Math.floor(8.6 - depth * 11 + (n - 0.5) * 0.9);

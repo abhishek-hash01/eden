@@ -39,6 +39,7 @@ export interface World {
   waterDist: Uint16Array; // walking distance to a tile where one can drink (0 = here)
   landId: Uint16Array; // connected walkable region, 0 = not walkable
   struct: Int32Array; // structure id on tile, -1 none
+  farm: Int32Array; // 0 = wild; otherwise 1 + the tick the field was last sown or harvested by a farmer
   version: number; // bumped when terrain changes
 }
 

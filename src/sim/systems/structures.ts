@@ -7,6 +7,12 @@ import { placeName } from '../agents/names';
 import { addMem } from '../agents/memory';
 import { cheb, isAdult } from '../agents/relations';
 
+/** How much food a hut can keep. Those who know how to store food keep more. */
+export function storeCap(sim: Simulation, st: Structure): number {
+  for (const id of st.owners) { const o = sim.byId.get(id); if (o && (o.know >> 1) & 1) return sim.s.cfg.hutStore * sim.s.cfg.storageMult; }
+  return sim.s.cfg.hutStore;
+}
+
 const BUILDABLE = (b: number) => b === Biome.Grass || b === Biome.Forest || b === Biome.Dry || b === Biome.Sand || b === Biome.Tundra;
 
 /**

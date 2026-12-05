@@ -62,6 +62,7 @@ export class Renderer {
     this.view = {
       w: m.w, h: m.h, seed: m.seed, seaLevel: m.seaLevel, elev: m.elev, biome: m.biome, temp: m.temp, moist: m.moist,
       wood: first ? new Uint8Array(n).fill(2) : this.view!.wood, food: first ? new Uint8Array(n).fill(1) : this.view!.food,
+      farm: first ? new Uint8Array(n) : this.view!.farm,
     };
     if (first) {
       this.ncx = Math.ceil(m.w / CHUNK);
@@ -84,7 +85,7 @@ export class Renderer {
     if (!v) return;
     const { w, h } = v;
     for (let i = 0; i < w * h; i++) {
-      if (m.wood[i] === v.wood[i] && m.food[i] === v.food[i]) continue;
+      if (m.wood[i] === v.wood[i] && m.food[i] === v.food[i] && m.farm[i] === v.farm[i]) continue;
       const x = i % w, y = (i / w) | 0;
       // A tile's art can spill one tile over, so dirty every chunk within reach.
       for (let cy = Math.max(0, ((y - 1) / CHUNK) | 0); cy <= Math.min(this.ncy - 1, ((y + 1) / CHUNK) | 0); cy++)
@@ -92,6 +93,7 @@ export class Renderer {
     }
     v.wood = m.wood;
     v.food = m.food;
+    v.farm = m.farm;
   }
 
   setFrame(m: FrameMsg) {

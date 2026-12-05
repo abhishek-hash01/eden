@@ -4,7 +4,9 @@ import { MOVE_COST, NO_WATER } from '../world/world';
 import type { Simulation } from '../sim';
 import { G, carryOf, conceiveChance, extraStepChance, harvestRate } from './genome';
 import { addRel, ageYears, canConceive, cheb, closeKin, eligible, getRel } from './relations';
-import { buildHut, joinHome } from '../systems/structures';
+import { buildHut, joinHome, storeCap } from '../systems/structures';
+import { canSow } from '../systems/farming';
+import { K, teach, tryDiscover } from './knowledge';
 import { addMem } from './memory';
 
 function done(sim: Simulation, a: Agent) {
@@ -68,6 +70,12 @@ export function interact(sim: Simulation, a: Agent, b: Agent) {
   // Share knowledge of a foraging site.
   if (a.memFood.length > 0) remember(b, a.memFood[a.memFood.length - 1]);
   if (b.memFood.length > 0) remember(a, b.memFood[b.memFood.length - 1]);
+  // ...and of how to do things.
+  if (a.know !== b.know) {
+    const c = s.cfg.teachChance * (kin > 0 ? 2 : 1);
+    teach(sim, a, b, c);
+    teach(sim, b, a, c);
+  }
   if (eligible(s.cfg, a, b, s.tick) && getRel(a, b.id) >= 0.28 && getRel(b, a.id) >= 0.28) {
     a.partner = b.id;
     b.partner = a.id;
@@ -110,14 +118,17 @@ export function execute(sim: Simulation, a: Agent) {
       if (!arrive(sim, a, 0)) break;
       const child = ageYears(cfg, a, s.tick) < cfg.childYears;
       const carry = carryOf(cfg, a.genes) * (child ? 0.4 : 1);
-      const rate = harvestRate(a.genes) * (child ? 0.5 : 1) * (0.8 + 0.4 * a.skillForage);
+      const rate = harvestRate(a.genes) * (child ? 0.5 : 1) * (0.8 + 0.4 * a.skillForage) * (a.know & 4 ? cfg.toolsMult : 1);
       const amt = Math.min(world.food[here], rate, carry - a.invFood);
       if (amt > 0) {
         world.food[here] -= amt;
         a.invFood += amt;
         a.skillForage = Math.min(1, a.skillForage + 0.002);
         a.forageFail = 0;
-        if (world.foodCap[here] >= 1.5) remember(a, here);
+        if (world.foodCap[here] >= 1.5 || world.farm[here] !== 0) remember(a, here);
+        // A farmer replants as they harvest; anyone else just takes the crop.
+        if (world.farm[here] !== 0 && a.know & 1) world.farm[here] = s.tick + 1;
+        if (!child) tryDiscover(sim, a, K.Farming);
       }
       if (a.full < 0.5) eatFromInventory(sim, a);
       // Scarcity breeds resentment: people who strip the same patch bare think less of each other.
@@ -169,8 +180,8 @@ export function execute(sim: Simulation, a: Agent) {
     }
     case Act.GatherWood: {
       if (!arrive(sim, a, 0)) break;
-      const amt = Math.min(world.wood[here], 0.6 * harvestRate(a.genes), cfg.hutWoodCost - a.invWood);
-      if (amt > 0) { world.wood[here] -= amt; a.invWood += amt; }
+      const amt = Math.min(world.wood[here], 0.6 * harvestRate(a.genes) * (a.know & 4 ? cfg.toolsMult : 1), cfg.hutWoodCost - a.invWood);
+      if (amt > 0) { world.wood[here] -= amt; a.invWood += amt; tryDiscover(sim, a, K.Tools); }
       if (amt <= 0 || a.invWood >= cfg.hutWoodCost - 0.001 || world.wood[here] < 0.3) done(sim, a);
       break;
     }
@@ -214,10 +225,23 @@ export function execute(sim: Simulation, a: Agent) {
       const home = sim.structById.get(a.home);
       if (!home) { done(sim, a); break; }
       if (!arrive(sim, a, 0)) break;
-      const move = Math.min(Math.max(0, a.invFood - 2), cfg.hutStore - home.food);
+      const move = Math.max(0, Math.min(a.invFood - 2, storeCap(sim, home) - home.food));
       home.food += move;
       a.invFood -= move;
+      if (move > 0) tryDiscover(sim, a, K.Storage);
       done(sim, a);
+      break;
+    }
+    case Act.Sow: {
+      if (!arrive(sim, a, 0)) break;
+      if (!(a.know & 1) || a.invFood < cfg.sowSeed || !canSow(world, cfg, here)) { done(sim, a); break; }
+      if (++a.work >= cfg.sowTicks) {
+        a.invFood -= cfg.sowSeed; // the seed goes into the ground
+        world.farm[here] = s.tick + 1;
+        s.c.fields++;
+        if (!(s.c.firsts & 16)) { s.c.firsts |= 16; s.events.push({ t: s.tick, type: 'first', s: 'field', a: a.id, an: a.name, x: a.x, y: a.y }); }
+        done(sim, a);
+      }
       break;
     }
     case Act.Follow: {

@@ -100,7 +100,12 @@ button:disabled:hover { background: rgba(255, 255, 255, 0.05); border-color: rgb
 .chron-line.death, .chron-line.record { color: #c9c2d6; }
 .chron-line.bond { color: #f0b3c6; }
 .ticker .milestone, .ticker .grown, .ticker .merged, .ticker .possess, .ticker .release { color: var(--gold); }
-.chron-line.merged { color: var(--gold); }
+.chron-line.merged, .chron-line.discovery, .chron-line.common { color: var(--gold); }
+.chron-line.lost { color: #e39a86; }
+.ticker .discovery, .ticker .common { color: var(--gold); }
+.ticker .lost { color: #e39a86; }
+.knowbox { margin-top: 6px; padding: 6px 4px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); font-size: 12px; width: 172px; }
+.knowhead { color: var(--gold); font-family: var(--serif); font-size: 13px; margin-bottom: 2px; }
 input[type='checkbox'] { width: auto; accent-color: #f0d48a; }
 .chron-body, .inspector, .modal, .settlements { scrollbar-width: thin; scrollbar-color: rgba(240, 212, 138, 0.35) transparent; }
 .ticker .famine, .ticker .extinct { color: #e39a86; }

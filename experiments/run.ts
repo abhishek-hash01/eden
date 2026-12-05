@@ -85,5 +85,112 @@ function deaths() {
   console.log(`food on map ${food.toFixed(0)} / cap ${cap.toFixed(0)}; avg inv ${(sim.s.agents.reduce((s, a) => s + a.invFood, 0) / Math.max(1, sim.s.agents.length)).toFixed(2)}; hut stores ${sim.s.structures.reduce((s, st) => s + st.food, 0).toFixed(0)}`);
 }
 
-const table: Record<string, () => void> = { viability, genes, deaths };
+const SIZE = opt('size', 256);
+const base = (seed: number): Partial<SimConfig> => ({ seed, width: SIZE, height: SIZE });
+const mean = (v: number[]) => v.reduce((s, x) => s + x, 0) / Math.max(1, v.length);
+const sd = (v: number[]) => { const m = mean(v); return Math.sqrt(mean(v.map((x) => (x - m) ** 2))); };
+
+/** Claim: ecology, not a cap, sets population. Same seeds, only plant growth differs. */
+function capacity() {
+  console.log(`capacity: ${SEEDS} seeds x ${YEARS} years, ${SIZE}x${SIZE}; equilibrium = mean population over the last 20 years`);
+  console.log('growth   ' + Array.from({ length: SEEDS }, (_, k) => pad('seed' + (SEED0 + k), 8)).join('') + '     mean');
+  for (const g of [0.5, 1, 2]) {
+    const eq: number[] = [];
+    for (let k = 0; k < SEEDS; k++) {
+      const sim = run({ ...base(SEED0 + k), growthMult: g }, YEARS);
+      eq.push(mean(sim.s.history.slice(-20).map((h) => h.pop)));
+    }
+    console.log(`${pad(g.toFixed(1) + 'x', 6)}   ${eq.map((v) => pad(v.toFixed(0), 8)).join('')} ${pad(mean(eq).toFixed(0), 8)}`);
+  }
+}
+
+/** Claim: villages are not random. Compare real hut sites with the same number of random buildable tiles. */
+function settlements() {
+  console.log(`settlements: ${SEEDS} seeds x ${YEARS} years, ${SIZE}x${SIZE}; huts vs random buildable tiles (null model, 20 draws)`);
+  console.log('seed  huts   nn-dist real/null   water-dist real/null   food-cap real/null');
+  for (let k = 0; k < SEEDS; k++) {
+    const sim = run(base(SEED0 + k), YEARS);
+    const w = sim.s.world;
+    const huts = sim.s.structures.map((st) => ({ x: st.x, y: st.y }));
+    if (huts.length < 3) { console.log(`${pad(SEED0 + k, 4)} ${pad(huts.length, 5)}   too few huts`); continue; }
+    const land: number[] = [];
+    for (let i = 0; i < w.biome.length; i++) if (w.foodCap[i] > 0 || w.woodCap[i] > 0) land.push(i);
+    const measure = (pts: { x: number; y: number }[]) => {
+      let nn = 0, wd = 0, fc = 0;
+      for (const a of pts) {
+        let best = 1e9;
+        for (const b of pts) if (a !== b) best = Math.min(best, Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)));
+        nn += best;
+        wd += Math.min(200, w.waterDist[a.y * w.w + a.x]);
+        // Fertility of the neighbourhood, not of the tile the hut stands on.
+        let f = 0, c = 0;
+        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+          const x = a.x + dx, y = a.y + dy;
+          if (x < 0 || y < 0 || x >= w.w || y >= w.h) continue;
+          f += w.foodCap[y * w.w + x]; c++;
+        }
+        fc += f / c;
+      }
+      return [nn / pts.length, wd / pts.length, fc / pts.length];
+    };
+    const real = measure(huts);
+    // The null model draws from its own stream so it cannot disturb the world's RNG.
+    let st = 12345 + k;
+    const r = () => { st = (Math.imul(st, 1664525) + 1013904223) >>> 0; return st / 4294967296; };
+    const nul = [0, 0, 0];
+    for (let d = 0; d < 20; d++) {
+      const pts = huts.map(() => { const i = land[Math.floor(r() * land.length)]; return { x: i % w.w, y: Math.floor(i / w.w) }; });
+      const m = measure(pts);
+      for (let j = 0; j < 3; j++) nul[j] += m[j] / 20;
+    }
+    console.log(`${pad(SEED0 + k, 4)} ${pad(huts.length, 5)}   ${pad(real[0].toFixed(2), 7)} / ${nul[0].toFixed(2).padEnd(8)}   ${pad(real[1].toFixed(1), 8)} / ${nul[1].toFixed(1).padEnd(9)}   ${pad(real[2].toFixed(2), 7)} / ${nul[2].toFixed(2)}`);
+  }
+}
+
+/** Claim: traits respond to pressure. Harsh vs lush worlds from the same seeds; the Marker gene has no effect and shows what drift alone does. */
+function selection() {
+  console.log(`selection: ${SEEDS} seeds x ${YEARS} years, ${SIZE}x${SIZE}; change in gene mean from year 1`);
+  const conds: [string, number][] = [['harsh 0.5x', 0.5], ['lush 2x', 2]];
+  const delta: number[][][] = conds.map(() => []);
+  conds.forEach(([, g], c) => {
+    for (let k = 0; k < SEEDS; k++) {
+      const sim = run({ ...base(SEED0 + k), growthMult: g }, YEARS);
+      const h = sim.s.history;
+      if (sim.s.agents.length === 0) continue;
+      delta[c].push(h[h.length - 1].meanGenes.map((v, i) => v - h[0].meanGenes[i]));
+    }
+  });
+  console.log(`${'gene'.padEnd(15)} ${conds.map(([n]) => pad(n + ' mean±sd', 22) + pad('t', 7)).join('')}   |harsh-lush| / pooled sd`);
+  const tstat = (c: number[]) => mean(c) / ((sd(c) || 1e-9) / Math.sqrt(Math.max(1, c.length - 1)));
+  GENE_NAMES.forEach((n, i) => {
+    const cols = delta.map((d) => d.map((row) => row[i]));
+    const pooled = Math.sqrt((sd(cols[0]) ** 2 + sd(cols[1]) ** 2) / 2) || 1e-9;
+    const z = Math.abs(mean(cols[0]) - mean(cols[1])) / pooled;
+    console.log(`${n.padEnd(15)} ${cols.map((c) => pad(`${mean(c) >= 0 ? '+' : ''}${mean(c).toFixed(3)} ± ${sd(c).toFixed(3)}`, 22) + pad(tstat(c).toFixed(1), 7)).join('')}   ${z.toFixed(2)}${n === 'Neutral marker' ? '   <- drift baseline' : ''}`);
+  });
+  console.log('t = mean change / standard error across seeds: a gene under selection moves the same way in every seed (large |t|); drift does not.');
+  console.log(`survivors: ${conds.map(([n], c) => `${n} ${delta[c].length}/${SEEDS}`).join(', ')}`);
+}
+
+/** Claim: knowledge changes what the land can carry. Same seeds, with and without the possibility of discovery. */
+function knowledge() {
+  console.log(`knowledge: ${SEEDS} seeds x ${YEARS} years, ${SIZE}x${SIZE}`);
+  console.log('seed  discovery   pop(last 20y)  farmers storers toolusers  fields   first farming / storage / tools (year)   lost');
+  for (let k = 0; k < SEEDS; k++) {
+    for (const d of [0, opt('discovery', 1)]) {
+      const sim = run({ ...base(SEED0 + k), discovery: d }, YEARS, flag('verbose') ? (s, y) => {
+        const h = s.s.history[s.s.history.length - 1];
+        if (y % 10 === 0) console.log(`   y${pad(y, 4)} pop ${pad(h.pop, 5)} know ${h.know.join('/')} fields ${h.fields} starved ${h.starved}`);
+      } : undefined);
+      const tpy = ticksPerYear(sim.s.cfg);
+      const first = ['farming', 'storage', 'tools'].map((key) => { const e = sim.s.events.find((v) => v.type === 'discovery' && v.s === key); return e ? String(Math.floor(e.t / tpy) + 1) : '-'; });
+      const lost = sim.s.events.filter((v) => v.type === 'lost').length;
+      const h = sim.s.history;
+      const last = h[h.length - 1];
+      console.log(`${pad(SEED0 + k, 4)} ${pad(d ? 'on' : 'off', 10)} ${pad(mean(h.slice(-20).map((v) => v.pop)).toFixed(0), 15)} ${pad(last.know[0], 8)} ${pad(last.know[1], 7)} ${pad(last.know[2], 9)} ${pad(last.fields, 7)}   ${pad(first.join(' / '), 22)} ${pad(lost, 20)}`);
+    }
+  }
+}
+
+const table: Record<string, () => void> = { viability, genes, deaths, capacity, settlements, selection, knowledge };
 (table[name] ?? viability)();

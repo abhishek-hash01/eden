@@ -59,6 +59,25 @@ export interface SimConfig {
   settlementMinHuts: number;
   settlementMinPop: number; // residents needed before a hut cluster counts as founded
   settlementLinkDist: number;
+
+  // knowledge
+  discovery: number; // multiplier on all discovery chances; 0 = nothing is ever discovered
+  discoverFarming: number; // chance per tick spent harvesting
+  discoverStorage: number; // chance per trip putting food by at home
+  discoverTools: number; // chance per tick spent cutting wood
+  teachChance: number; // per conversation, per thing the other does not know
+  teachChildDaily: number; // per day a child spends near a parent
+  learnAge: number; // years
+  // farming
+  sowSeed: number; // food put in the ground per field
+  sowTicks: number;
+  farmCap: number; // food a field can hold
+  farmGrowth: number; // growth-rate multiplier on a field
+  farmWaterDist: number;
+  farmFallowYears: number; // a field no farmer works for this long goes wild
+  fieldsPerHousehold: number;
+  storageMult: number; // hut store size for those who know how to keep food
+  toolsMult: number; // harvest and wood-cutting speed with tools
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
@@ -113,6 +132,23 @@ export const DEFAULT_CONFIG: SimConfig = {
   settlementMinHuts: 3,
   settlementMinPop: 6,
   settlementLinkDist: 6,
+
+  discovery: 1,
+  discoverFarming: 1e-5,
+  discoverStorage: 4e-5,
+  discoverTools: 3e-4,
+  teachChance: 0.12,
+  teachChildDaily: 0.03,
+  learnAge: 5,
+  sowSeed: 1,
+  sowTicks: 6,
+  farmCap: 5,
+  farmGrowth: 1.6,
+  farmWaterDist: 12,
+  farmFallowYears: 2,
+  fieldsPerHousehold: 8,
+  storageMult: 3,
+  toolsMult: 1.4,
 };
 
 export const ticksPerYear = (c: SimConfig) => c.ticksPerDay * c.daysPerYear;

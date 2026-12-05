@@ -6,6 +6,7 @@ import { leaveHome } from '../systems/structures';
 import { G, coldResist, inherit, lifespanYears, metabolism } from './genome';
 import { ageYears, cheb } from './relations';
 import { addMem } from './memory';
+import { teach } from './knowledge';
 
 /** Per-tick physiology. Returns false if the agent died. */
 export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
@@ -81,6 +82,12 @@ export function daily(sim: Simulation, a: Agent): boolean {
     if (rnd(s.rng) < p) { sim.kill(a, 'old age'); return false; }
   }
   if (a.dueTick >= 0 && s.tick >= a.dueTick) giveBirth(sim, a);
+  if (age < cfg.maturityBase) {
+    for (const pid of [a.mother, a.father]) {
+      const par = sim.byId.get(pid);
+      if (par && par.know & ~a.know && cheb(a.x, a.y, par.x, par.y) <= 4) teach(sim, par, a, cfg.teachChildDaily);
+    }
+  }
   if (a.home >= 0) {
     const h = sim.structById.get(a.home);
     if (!h) a.home = -1;

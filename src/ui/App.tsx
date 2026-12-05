@@ -41,6 +41,7 @@ const MIRACLE: Record<string, string> = {
   spawn: 'Saw people step out of nothing', smite: 'Saw lightning fall from a clear sky', bless: 'Saw barren land turn green', rain: 'Saw rain come from nowhere',
   heal: 'Saw the sick made whole by no hand', raise: 'Saw the earth rise', lower: 'Saw the land sink into the sea',
 };
+const KNOW: Record<string, string> = { farming: 'farming', storage: 'how to store food', tools: 'toolmaking' };
 function memoryText(m: InspectData['memories'][number]): string {
   switch (m.k) {
     case 'bond': return `Became partners with ${m.who}`;
@@ -50,9 +51,13 @@ function memoryText(m: InspectData['memories'][number]): string {
     case 'hunger': return 'Went hungry';
     case 'moved': return 'Left for new land';
     case 'miracle': return MIRACLE[m.s] ?? 'Saw something that cannot be explained';
+    case 'discovered': return `Discovered ${KNOW[m.s] ?? m.s}, unaided`;
+    case 'learned': return `Learned ${KNOW[m.s] ?? m.s} from ${m.who}`;
   }
   return m.k;
 }
+
+const KNOW_SHORT = ['Farming', 'Storage', 'Tools'];
 
 type Tab = 'life' | 'mind' | 'memory' | 'family' | 'genes';
 
@@ -98,7 +103,8 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
         <div class="tab-body">
           <div class="kv"><span>Carrying</span><span>{d.invFood.toFixed(1)} food · {d.invWood.toFixed(1)} wood</span></div>
           <div class="kv"><span>Home</span><span>{d.home ? `${d.home.settlement || 'a lone hut'} · ${d.home.food.toFixed(0)} food stored` : 'none'}</span></div>
-          <div class="kv"><span>Standing on</span><span>{d.biome}</span></div>
+          <div class="kv"><span>Standing on</span><span>{d.ctx.field ? 'A sown field' : d.biome}</span></div>
+          <div class="kv"><span>Knows</span><span>{d.knows.length ? d.knows.join(' · ') : <span class="muted">nothing beyond foraging</span>}</span></div>
           <div class="kv"><span>Partner</span><span>{d.partner ? <Person game={game} p={d.partner} /> : <span class="muted">none</span>}</span></div>
           <div class="kv top"><span>Children</span><People game={game} list={d.children} /></div>
           <div class="sub">People in their life</div>
@@ -173,6 +179,7 @@ function MortalBar({ game, d }: { game: Game; d: InspectData }) {
         <Btn k="G" on={c.canMate} act={() => game.mortal('mate')}>{c.partnerNear ? 'Lie with partner' : 'Partner not near'}</Btn>
         <Btn k="B" on={c.canBuild} act={() => game.mortal('build')}>Build a hut</Btn>
         <Btn k="X" on={c.atHome} act={() => game.mortal('store')}>{d.invFood > 0.5 ? 'Store food' : 'Take food'}</Btn>
+        {c.farmer && <Btn k="C" on={c.canSow} act={() => game.mortal('sow')}>{c.field ? 'Already a field' : 'Sow a field (1 food)'}</Btn>}
         <button class="mbtn leave" onClick={() => game.release()}><span class="key">Esc</span>Return to the heavens</button>
       </div>
     </div>
@@ -330,6 +337,13 @@ export function App({ game }: { game: Game }) {
                 <span class="glyph">{t.glyph}</span><span class="tool-name">{t.name}</span><span class="key">{i + 1}</span>
               </button>
             ))}
+            {s && (s.fields > 0 || s.know.some((n) => n > 0)) && (
+              <div class="knowbox" title="Living people who hold each kind of knowledge. It exists only in their heads: if they all die, it is gone.">
+                <div class="knowhead">What people know</div>
+                {KNOW_SHORT.map((l, k) => s.know[k] > 0 ? <div class="kv"><span>{l}</span><span>{s.know[k]} <span class="muted">of {s.pop}</span></span></div> : null)}
+                {s.fields > 0 && <div class="kv"><span>Sown fields</span><span>{s.fields}</span></div>}
+              </div>
+            )}
           </div>
           <div class="panel hint">{tool.hint}</div>
         </>

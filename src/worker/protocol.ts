@@ -27,6 +27,7 @@ export interface LayersMsg {
   t: 'layers';
   wood: Uint8Array; // 0..3 density level
   food: Uint8Array; // 0 stripped bare, 1 normal, 2 lush
+  farm: Uint8Array; // 1 where the tile is a sown field
 }
 
 export interface StructView { id: number; x: number; y: number; settlement: number; food: number }
@@ -42,6 +43,8 @@ export interface FrameStats {
   births: number;
   deaths: number;
   seed: number;
+  know: number[]; // living people who hold each kind of knowledge (farming, storage, tools)
+  fields: number;
 }
 
 /** Per-agent stride in FrameMsg.agents. */

@@ -5,7 +5,7 @@ Browser god-sim / artificial-life sandbox. Full plan and milestone gates: `docs/
 ## Commands
 - `npm run dev` — game at http://localhost:5173
 - `npm test` — simulation rule tests (Vitest)
-- `npx tsx experiments/run.ts <name> --seeds N --years Y` — headless experiments (viability, genes, deaths). In PowerShell `npm run exp -- …` swallows the flags, so call tsx directly.
+- `npx tsx experiments/run.ts <name> --seeds N --years Y` — headless experiments (viability, capacity, settlements, selection, knowledge, genes, deaths; add `--size 128` for quick runs, `--discovery N` to speed up discovery in `knowledge`). In PowerShell `npm run exp -- …` swallows the flags, so call tsx directly.
 - `npx tsx experiments/trace.ts` — replay the last ticks of an agent before a given cause of death (balance debugging)
 - `npm run build` — typecheck + production bundle
 
@@ -27,6 +27,8 @@ Browser god-sim / artificial-life sandbox. Full plan and milestone gates: `docs/
 ## Status
 - **M0, M1 done** (commit `2b3f843`): world, autonomous humans, settlements, god powers.
 - **M2 done**: relations (partner/kin/friend/rival), memories, chronicle from event records, family tab, Mortal Mode (`systems/mortal.ts`), IndexedDB saves + export + branching (`src/save.ts`), scenarios (`src/scenarios.ts`).
-- **M3 next**, in the order given in `docs/PLAN.md`: knowledge + farming, animals, disease/drought/meteor, belief, conflict, scenario editor, gene editing.
+- **M3.1 done**: knowledge (`agents/knowledge.ts`: farming, storage, tools as a per-person bitmask; discovered by chance while doing the related work, taught in conversation and parent to child, lost when the last holder dies) and sown fields (`systems/farming.ts`, `world.farm` layer; a field goes wild after `farmFallowYears` without a farmer).
+- **M3 next**, in the order given in `docs/PLAN.md`: animals, disease/drought/meteor, belief, conflict, scenario editor, gene editing.
+- Measured so far (see `experiments/out/`, not committed): 10/10 seeds alive at year 200; equilibrium population scales with plant growth (0.5x/1x/2x -> 71/143/292 on 128x128); huts sit 0.1 tiles from water vs 3-6 for random sites; no gene separates harsh from lush worlds beyond the neutral marker in 150 years with 4 seeds, so do not claim selection on camera without a bigger run.
 - Time model: 20 ticks/day, 24 days/year (480 ticks/year). Balance is tuned with the viability experiment; rerun it after touching needs, food or reproduction numbers.
 - Settlement events: `founded` (≥ settlementMinHuts huts housing ≥ settlementMinPop), `merged` (cluster absorbed by another), `abandoned` (no residents left). Do not emit `abandoned` for anything else.

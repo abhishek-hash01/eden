@@ -18,9 +18,10 @@ export const enum Act {
   Migrate = 12,
   Follow = 13,
   Player = 14,
+  Sow = 15,
 }
-export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed'];
-export const ACT_COUNT = 15;
+export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field'];
+export const ACT_COUNT = 16;
 
 export interface Relation { id: number; a: number } // affinity -1..1
 export interface Memory { t: number; k: string; id?: number; s?: string }
@@ -68,6 +69,7 @@ export interface Agent {
   controlled: boolean; // possessed by the player
   skillForage: number;
   skillBuild: number;
+  know: number; // bitmask of what this person knows how to do (see agents/knowledge.ts)
 }
 
 /** Permanent record of everyone who ever lived (genealogy). */
@@ -136,6 +138,8 @@ export interface YearStats {
   settlements: number;
   meanGenes: number[];
   meanAge: number;
+  know: number[]; // living people who hold each kind of knowledge
+  fields: number;
 }
 
 export interface Counters {
@@ -153,6 +157,9 @@ export interface Counters {
   popRecord: number; // highest population milestone announced
   oldestAge: number; // oldest age anyone has died at
   firsts: number; // bitmask of first-ever events already recorded
+  knowers: number[]; // living people who hold each kind of knowledge
+  common: number; // bitmask: knowledge already recorded as held by half the world
+  fields: number; // tiles under cultivation
 }
 
 export interface SimState {

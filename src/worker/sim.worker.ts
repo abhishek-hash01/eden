@@ -41,15 +41,19 @@ function postLayers() {
   const n = w.w * w.h;
   const wood = new Uint8Array(n);
   const food = new Uint8Array(n);
+  const farm = new Uint8Array(n);
+  const farmCap = sim.s.cfg.farmCap;
   for (let i = 0; i < n; i++) {
     const wc = w.woodCap[i];
     if (wc > 0) wood[i] = Math.min(3, Math.ceil((w.wood[i] / wc) * 3));
-    const fc = w.foodCap[i];
+    let fc = w.foodCap[i];
+    if (w.farm[i] !== 0) { farm[i] = 1; if (fc < farmCap) fc = farmCap; }
     if (fc < 0.3) food[i] = 1;
+    else if (farm[i]) { const r = w.food[i] / fc; food[i] = r < 0.06 ? 0 : r < 0.3 ? 1 : 2; } // bare soil, green shoots, ripe
     else { const r = w.food[i] / fc; food[i] = r < 0.22 ? 0 : r < 0.72 ? 1 : 2; }
   }
-  const msg: LayersMsg = { t: 'layers', wood, food };
-  ctx.postMessage(msg, [wood.buffer, food.buffer]);
+  const msg: LayersMsg = { t: 'layers', wood, food, farm };
+  ctx.postMessage(msg, [wood.buffer, food.buffer, farm.buffer]);
 }
 
 function postFrame() {
@@ -67,6 +71,7 @@ function postFrame() {
     stats: {
       pop: s.agents.length, year: Math.floor(s.tick / ticksPerYear(cfg)), day: day % cfg.daysPerYear, season: seasonOf(cfg, s.tick),
       tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths, seed: cfg.seed,
+      know: s.c.knowers.slice(), fields: s.c.fields,
     },
     possessed: s.possessed,
     fresh,

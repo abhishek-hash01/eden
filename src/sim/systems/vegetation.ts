@@ -1,5 +1,7 @@
 import type { SimConfig } from '../core/config';
-import type { World } from '../world/world';
+import type { SimState } from '../core/state';
+import { ticksPerYear } from '../core/config';
+import { Biome } from '../world/world';
 
 const SEASON_TEMP = [0, 0.15, 0, -0.25];
 
@@ -23,9 +25,12 @@ export function growthFactor(baseTemp: number, season: number): number {
 /**
  * Vegetation: each tile is updated once per day (rows are striped across the day's ticks).
  * Food grows logistically, so tiles stripped bare recover slowly; in cold seasons it decays.
+ * A sown field holds more and grows faster, but only while farmers keep working it.
  */
-export function stepVegetation(world: World, cfg: SimConfig, tick: number) {
-  const { w, h, food, foodCap, wood, woodCap, temp } = world;
+export function stepVegetation(s: SimState) {
+  const world = s.world, cfg = s.cfg, tick = s.tick;
+  const { w, h, food, foodCap, wood, woodCap, temp, farm, biome, struct } = world;
+  const fallow = cfg.farmFallowYears * ticksPerYear(cfg);
   const tpd = cfg.ticksPerDay;
   const season = seasonOf(cfg, tick);
   const phase = tick % tpd;
@@ -33,11 +38,17 @@ export function stepVegetation(world: World, cfg: SimConfig, tick: number) {
   for (let y = phase; y < h; y += tpd) {
     let i = y * w;
     for (let x = 0; x < w; x++, i++) {
-      const cap = foodCap[i];
+      let cap = foodCap[i];
+      let rate = r;
+      if (farm[i] !== 0) {
+        const b = biome[i];
+        if (struct[i] >= 0 || (b !== Biome.Grass && b !== Biome.Dry) || tick - farm[i] > fallow) { farm[i] = 0; s.c.fields--; }
+        else { if (cap < cfg.farmCap) cap = cfg.farmCap; rate = r * cfg.farmGrowth; }
+      }
       if (cap <= 0) continue;
       const g = growthFactor(temp[i], season);
       let f = food[i];
-      if (g > 0) f += r * g * (f + 0.15 * cap) * (1 - f / cap);
+      if (g > 0) f += rate * g * (f + 0.15 * cap) * (1 - f / cap);
       if (g < 0.15) f -= f * cfg.winterDecay * (1 - g / 0.15);
       food[i] = f < 0 ? 0 : f > cap ? cap : f;
       const wc = woodCap[i];
