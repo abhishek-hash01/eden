@@ -107,3 +107,71 @@ describe('wild animals', () => {
     expect(sim.byId.get(e.a!)!.invFood + sim.byId.get(e.a!)!.full).toBeGreaterThan(0);
   }, 60000);
 });
+
+describe('sickness, drought and meteor', () => {
+  it('sickness passes only between people who are close: it cannot cross an ocean', () => {
+    const sim = Simulation.create({ ...small, seed: 2, width: 160, height: 160, continents: 2, initialGroups: 2, landFraction: 0.44, initialPop: 60 });
+    run(sim, 480 * 3);
+    const w = sim.s.world;
+    const landOf = (a: { x: number; y: number }) => w.landId[a.y * w.w + a.x];
+    const first = sim.s.agents[0];
+    const home = landOf(first);
+    expect(sim.s.agents.some((a) => landOf(a) !== home)).toBe(true);
+    sim.applyCommand({ type: 'plague', x: first.x, y: first.y, r: 3 });
+    expect(sim.s.c.sick).toBeGreaterThan(0);
+    const caught = new Set<number>();
+    let ended = false;
+    for (let d = 0; d < 24 * 12 && !ended; d++) {
+      run(sim, 20);
+      for (const a of sim.s.agents) if (a.sick > 0) { caught.add(a.id); expect(landOf(a)).toBe(home); }
+      expect(sim.s.c.sick).toBe(sim.s.agents.filter((a) => a.sick > 0).length);
+      ended = sim.s.events.some((e) => e.type === 'plagueend');
+    }
+    expect(ended).toBe(true);
+    // It spread beyond the people the god touched, and the end-of-outbreak record matches the dead.
+    const start = sim.s.events.find((e) => e.type === 'divine' && e.s === 'plague')!;
+    expect(caught.size).toBeGreaterThan(start.n!);
+    const end = sim.s.events.find((e) => e.type === 'plagueend')!;
+    const dead = [...sim.s.people.values()].filter((p) => p.cause === 'sickness').length;
+    expect(end.n).toBe(dead);
+    expect(Number(end.s)).toBeGreaterThanOrEqual(caught.size);
+    // Survivors are immune; nobody on the far shore ever was sick.
+    for (const a of sim.s.agents) if (landOf(a) !== home) expect(a.immune).toBe(0);
+  }, 60000);
+
+  it('drought stops growth on the land it strikes and nowhere else, then ends', () => {
+    const dry = Simulation.create({ ...small, seed: 3, initialPop: 0, animalDensity: 0 });
+    const wet = new Simulation(structuredClone(dry.s));
+    const w = dry.s.world;
+    let cx = 0, cy = 0;
+    for (let i = 0; i < w.biome.length; i++) if (w.biome[i] === 5 && w.temp[i] > 0.45) { cx = i % w.w; cy = (i / w.w) | 0; break; }
+    for (const s of [dry, wet]) s.s.world.food.fill(0.2);
+    dry.applyCommand({ type: 'drought', x: cx, y: cy, r: 5 });
+    run(dry, 240); run(wet, 240);
+    const i = cy * w.w + cx;
+    expect(dry.s.world.food[i]).toBeLessThan(wet.s.world.food[i] * 0.5);
+    let same = 0;
+    for (let j = 0; j < w.biome.length; j++) if (w.drought[j] === 0 && w.foodCap[j] > 0) { expect(dry.s.world.food[j]).toBe(wet.s.world.food[j]); same++; }
+    expect(same).toBeGreaterThan(100);
+    run(dry, 480 * 3);
+    expect(dry.s.world.drought.every((v) => v === 0)).toBe(true);
+  });
+
+  it('a meteor kills everyone under it, leaves a crater, and is remembered by those who saw it', () => {
+    const sim = Simulation.create({ ...small, seed: 3 });
+    run(sim, 200);
+    const t = sim.s.agents[0];
+    const [x, y] = [t.x, t.y];
+    const i = y * sim.s.world.w + x;
+    const before = sim.s.world.elev[i];
+    const doomed = sim.s.agents.filter((a) => Math.max(Math.abs(a.x - x), Math.abs(a.y - y)) <= 2).map((a) => a.id);
+    sim.applyCommand({ type: 'meteor', x, y, r: 6 });
+    expect(sim.s.world.elev[i]).toBeLessThan(before);
+    for (const id of doomed) { expect(sim.byId.has(id)).toBe(false); expect(sim.s.people.get(id)!.cause).toBe('the falling star'); }
+    const e = sim.s.events.find((v) => v.type === 'divine' && v.s === 'meteor')!;
+    expect(e.n).toBeGreaterThanOrEqual(doomed.length);
+    for (const a of sim.s.agents) {
+      if (Math.max(Math.abs(a.x - x), Math.abs(a.y - y)) <= 20) expect(a.mem.some((m) => m.k === 'miracle' && m.s === 'meteor')).toBe(true);
+    }
+  });
+});

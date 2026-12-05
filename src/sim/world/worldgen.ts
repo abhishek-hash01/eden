@@ -23,6 +23,7 @@ export function generateWorld(cfg: SimConfig): World {
     landId: new Uint16Array(n),
     struct: new Int32Array(n).fill(-1),
     farm: new Int32Array(n),
+    drought: new Int32Array(n),
     version: 1,
   };
   const { elev, moist, temp } = world;

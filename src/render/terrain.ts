@@ -150,6 +150,7 @@ export function paintChunk(v: WorldView, cx: number, cy: number, img: ImageData)
         const level = v.food[ti];
         if (b === Biome.Grass && moist[ti] + (n - 0.5) * 0.12 < 0.44) rmp = MEADOW;
         if ((b === Biome.Grass || b === Biome.Forest) && level === 0 && hash2(seed + 77, wx, wy) < 0.62) rmp = DIRT; // stripped bare
+        if (level === 3 && b >= Biome.Grass && b <= Biome.Hill) rmp = hash2(seed + 77, wx, wy) < 0.55 ? DRY : DIRT; // parched by drought
         col = rmp[idx];
         if (b === Biome.Grass || b === Biome.Forest) {
           const f = hash2(seed + 61, wx, wy);

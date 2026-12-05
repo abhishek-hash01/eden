@@ -7,6 +7,7 @@ import { G, coldResist, inherit, lifespanYears, metabolism } from './genome';
 import { ageYears, cheb } from './relations';
 import { addMem } from './memory';
 import { teach } from './knowledge';
+import { endSickness, spread } from '../systems/plague';
 
 /** Per-tick physiology. Returns false if the agent died. */
 export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
@@ -46,6 +47,10 @@ export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
   if (a.social < 0) a.social = 0;
 
   let dmg = 0;
+  if (a.sick > 0) {
+    dmg += cfg.plagueDamage;
+    if (a.sick === 1) endSickness(sim, a, false); else a.sick--;
+  }
   if (a.full <= 0) dmg += cfg.starveDamage;
   if (a.water <= 0) dmg += cfg.thirstDamage;
   let cold = 0;
@@ -57,7 +62,7 @@ export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
   if (dmg > 0) {
     a.health -= dmg;
     if (a.health <= 0) {
-      sim.kill(a, a.full <= 0 ? 'starvation' : a.water <= 0 ? 'thirst' : 'exposure');
+      sim.kill(a, a.full <= 0 ? 'starvation' : a.water <= 0 ? 'thirst' : a.sick > 0 ? 'sickness' : 'exposure');
       return false;
     }
   } else if (a.full > 0.35 && a.water > 0.35) a.health = Math.min(1, a.health + cfg.healRate);
@@ -81,6 +86,7 @@ export function daily(sim: Simulation, a: Agent): boolean {
     const p = 0.0003 * Math.exp(12 * (r - 0.8));
     if (rnd(s.rng) < p) { sim.kill(a, 'old age'); return false; }
   }
+  if (a.sick > 0) spread(sim, a);
   if (a.dueTick >= 0 && s.tick >= a.dueTick) giveBirth(sim, a);
   if (age < cfg.maturityBase) {
     for (const pid of [a.mother, a.father]) {

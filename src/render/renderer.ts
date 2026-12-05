@@ -8,7 +8,7 @@ interface Effect { x: number; y: number; r: number; kind: string; age: number; l
 
 const SEASON_TINT = [[120, 220, 120, 0.03], [255, 240, 200, 0.0], [210, 120, 40, 0.09], [215, 228, 255, 0.2]];
 const EFFECT_COLOR: Record<string, string> = {
-  spawn: '255,236,170', bless: '150,255,160', rain: '130,190,255', smite: '255,255,255', heal: '255,170,210', raise: '220,190,140', lower: '120,160,220',
+  spawn: '255,236,170', bless: '150,255,160', rain: '130,190,255', smite: '255,255,255', heal: '255,170,210', raise: '220,190,140', lower: '120,160,220', herd: '232,217,176', plague: '180,230,110', drought: '230,200,110', meteor: '255,180,120',
   birth: '255,240,160', death: '225,225,235', bond: '255,140,170', hut: '230,200,140',
 };
 
@@ -324,6 +324,15 @@ export class Renderer {
           ctx.restore();
         } else ctx.drawImage(this.sprites.people, sx, sy, SPR_W, SPR_H, dx, dy, Math.round(SPR_W * z), Math.round(SPR_H * z));
       }
+      if (a[o + 9] === 1 && !dots) {
+        // Sick: a green mark over the head, shown for exactly as long as the simulation says they are ill.
+        ctx.fillStyle = '#b4e66e';
+        const u = Math.max(1, Math.round(z * 0.9));
+        ctx.fillRect(Math.round(wx * z + ox - u / 2), Math.round((wy - SPR_H - 1) * z + oy), u, u);
+      } else if (a[o + 9] === 1) {
+        ctx.fillStyle = '#b4e66e';
+        ctx.fillRect(Math.round(wx * z + ox - 1), Math.round(wy * z + oy - 1), 3, 3);
+      }
       if (id === this.selectedId) {
         ctx.strokeStyle = 'rgba(255,240,170,0.95)';
         ctx.lineWidth = Math.max(2, z * 0.4);
@@ -371,6 +380,12 @@ export class Renderer {
         ctx.stroke();
         ctx.fillStyle = `rgba(${col},${((1 - f) * 0.22).toFixed(3)})`;
         ctx.fill();
+        if (e.kind === 'meteor' && f < 0.5) {
+          ctx.fillStyle = `rgba(255,240,210,${(0.8 * (1 - f * 2)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, (e.r + 0.5) * TS * z * (0.4 + 1.6 * f), 0, Math.PI * 2);
+          ctx.fill();
+        }
         if (e.kind === 'smite' && f < 0.35) {
           ctx.strokeStyle = `rgba(255,255,255,${(1 - f * 2.5).toFixed(3)})`;
           ctx.lineWidth = Math.max(2, z);

@@ -93,6 +93,18 @@ export interface SimConfig {
   meatValue: number; // food from a fat animal
   huntBase: number; // chance a strike lands, before speed and tools
   huntPatience: number; // ticks before a hunter gives up the chase
+
+  // sickness
+  plagueDays: number; // how long a person stays sick
+  plagueDamage: number; // health lost per tick while sick
+  plagueSpread: number; // chance per day of passing it to each person within reach
+  plagueReach: number; // tiles
+  plagueImmuneYears: number;
+  // drought and meteor
+  droughtYears: number;
+  droughtGrowth: number; // growth multiplier on drought-struck land
+  droughtDecay: number; // share of standing food lost per day there
+  meteorDepth: number; // how far the ground is driven down at the centre
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
@@ -178,6 +190,16 @@ export const DEFAULT_CONFIG: SimConfig = {
   meatValue: 5,
   huntBase: 0.3,
   huntPatience: 60,
+
+  plagueDays: 12,
+  plagueDamage: 1 / 290,
+  plagueSpread: 0.1,
+  plagueReach: 2,
+  plagueImmuneYears: 8,
+  droughtYears: 3,
+  droughtGrowth: 0.1,
+  droughtDecay: 0.03,
+  meteorDepth: 0.14,
 };
 
 export const ticksPerYear = (c: SimConfig) => c.ticksPerDay * c.daysPerYear;

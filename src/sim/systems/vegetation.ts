@@ -29,7 +29,7 @@ export function growthFactor(baseTemp: number, season: number): number {
  */
 export function stepVegetation(s: SimState) {
   const world = s.world, cfg = s.cfg, tick = s.tick;
-  const { w, h, food, foodCap, wood, woodCap, temp, farm, biome, struct } = world;
+  const { w, h, food, foodCap, wood, woodCap, temp, farm, biome, struct, drought } = world;
   const fallow = cfg.farmFallowYears * ticksPerYear(cfg);
   const tpd = cfg.ticksPerDay;
   const season = seasonOf(cfg, tick);
@@ -46,8 +46,12 @@ export function stepVegetation(s: SimState) {
         else { if (cap < cfg.farmCap) cap = cfg.farmCap; rate = r * cfg.farmGrowth; }
       }
       if (cap <= 0) continue;
-      const g = growthFactor(temp[i], season);
+      let g = growthFactor(temp[i], season);
       let f = food[i];
+      if (drought[i] !== 0) {
+        if (tick >= drought[i]) drought[i] = 0;
+        else { g *= cfg.droughtGrowth; f -= f * cfg.droughtDecay; }
+      }
       if (g > 0) f += rate * g * (f + 0.15 * cap) * (1 - f / cap);
       if (g < 0.15) f -= f * cfg.winterDecay * (1 - g / 0.15);
       food[i] = f < 0 ? 0 : f > cap ? cap : f;

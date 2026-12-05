@@ -33,7 +33,7 @@ input { background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0
 .seed { display: flex; align-items: center; gap: 8px; }
 
 .tools { top: 76px; left: 12px; display: flex; flex-direction: column; gap: 4px; padding: 8px; }
-.tool { display: flex; align-items: center; gap: 10px; width: 172px; text-align: left; padding: 6px 8px; }
+.tool { display: flex; align-items: center; gap: 10px; width: 172px; text-align: left; padding: 4px 8px; }
 .glyph { width: 22px; text-align: center; font-size: 17px; }
 .tool-name { flex: 1; }
 .key { color: var(--muted); font-size: 11px; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 3px; padding: 0 5px; }
@@ -61,7 +61,7 @@ input { background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0
 .person:hover { text-decoration: underline; }
 .dead { color: #777a8c; }
 
-.ticker { position: absolute; left: 14px; bottom: 34px; max-width: 520px; display: flex; flex-direction: column; gap: 2px; font-family: var(--serif); font-size: 15px; text-shadow: 0 1px 3px #000, 0 0 8px rgba(0, 0, 0, 0.9); }
+.ticker { position: absolute; left: 214px; bottom: 34px; max-width: 520px; display: flex; flex-direction: column; gap: 2px; font-family: var(--serif); font-size: 15px; text-shadow: 0 1px 3px #000, 0 0 8px rgba(0, 0, 0, 0.9); }
 .ticker .line { cursor: pointer; }
 .ticker .founded, .ticker .divine { color: var(--gold); }
 .ticker .abandoned, .ticker .death { color: #c9c2d6; }
@@ -89,7 +89,7 @@ button:disabled:hover { background: rgba(255, 255, 255, 0.05); border-color: rgb
 .settlements { top: 70px; left: 250px; width: 380px; padding: 10px 14px; max-height: 50vh; overflow-y: auto; z-index: 5; }
 .settlements .kv:hover { background: rgba(240, 212, 138, 0.08); }
 
-.chronicle { left: 12px; bottom: 12px; width: 470px; height: min(46vh, calc(100vh - 430px)); min-height: 180px; padding: 12px 14px; display: flex; flex-direction: column; }
+.chronicle { left: 214px; bottom: 12px; width: 440px; height: 46vh; min-height: 180px; padding: 12px 14px; display: flex; flex-direction: column; }
 .chron-body { overflow-y: auto; flex: 1; font-family: var(--serif); font-size: 15px; }
 .chron-year { color: var(--muted); font-family: var(--sans); font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; margin: 10px 0 2px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
 .chron-line { padding: 1px 0; cursor: pointer; }
@@ -102,6 +102,8 @@ button:disabled:hover { background: rgba(255, 255, 255, 0.05); border-color: rgb
 .ticker .milestone, .ticker .grown, .ticker .merged, .ticker .possess, .ticker .release { color: var(--gold); }
 .chron-line.merged, .chron-line.discovery, .chron-line.common { color: var(--gold); }
 .chron-line.lost, .chron-line.herdsgone { color: #e39a86; }
+.chron-line.plagueend { color: #b4e66e; }
+.ticker .plagueend { color: #b4e66e; }
 .ticker .herdsgone { color: #e39a86; }
 .ticker .discovery, .ticker .common { color: var(--gold); }
 .ticker .lost { color: #e39a86; }
@@ -132,7 +134,8 @@ input[type='checkbox'] { width: auto; accent-color: #f0d48a; }
 .seed-in { flex: 1; width: auto; }
 .begin { margin-top: auto; padding: 12px; font-family: var(--serif); font-size: 18px; letter-spacing: 1px; color: var(--gold); border-color: var(--gold); background: rgba(240, 212, 138, 0.12); }
 
-.mortal { left: 500px; right: 350px; bottom: 14px; padding: 10px 14px; border-color: var(--gold); }
+.hud:has(.chronicle) .mortal { left: 666px; }
+.mortal { left: 214px; right: 350px; bottom: 14px; padding: 10px 14px; border-color: var(--gold); }
 @media (max-width: 1250px) { .mortal { left: 12px; right: 12px; z-index: 6; } }
 .mortal-title { font-family: var(--serif); font-size: 16px; margin-bottom: 8px; }
 .mortal-title b { color: var(--gold); }

@@ -10,6 +10,7 @@ import { daily, tickNeeds } from './agents/lifecycle';
 import { addMem } from './agents/memory';
 import { K_COUNT, K_NAMES, forget } from './agents/knowledge';
 import { canSow } from './systems/farming';
+import { endSickness } from './systems/plague';
 import { addRel, ageYears, canConceive, cheb } from './agents/relations';
 import { Pathfinder } from './systems/pathfinding';
 import { seasonOf, stepVegetation } from './systems/vegetation';
@@ -62,6 +63,8 @@ export interface InspectData {
   skillForage: number;
   skillBuild: number;
   knows: string[];
+  sickDays: number; // days of sickness left, 0 = well
+  immune: boolean;
   controlled: boolean;
   /** What the person could do right where they stand (drives the Mortal Mode action bar). */
   ctx: { canDrink: boolean; tileFood: number; tileWood: number; near: string; partnerNear: boolean; canMate: boolean; canBuild: boolean; atHome: boolean; woodCost: number; canSow: boolean; farmer: boolean; field: boolean; prey: boolean };
@@ -88,6 +91,9 @@ export class Simulation {
     state.cfg = { ...DEFAULT_CONFIG, ...state.cfg };
     if (!state.world.farm) state.world.farm = new Int32Array(w * h);
     if (!state.c.knowers) { state.c.knowers = [0, 0, 0]; state.c.common = 0; state.c.fields = 0; }
+    if (!state.world.drought) state.world.drought = new Int32Array(w * h);
+    if (state.c.sick === undefined) { state.c.sick = 0; state.c.plagueCases = 0; state.c.plagueDead = 0; }
+    for (const a of state.agents) if (a.sick === undefined) { a.sick = 0; a.immune = 0; }
     if (!state.animals) { state.animals = []; state.c.nextAnimal = 1; state.c.hunted = 0; state.c.animalStarved = 0; }
     for (const a of state.agents) { if (a.know === undefined) a.know = 0; while (a.scores.length < ACT_COUNT) a.scores.push(0); }
     this.pf = new Pathfinder(w * h);
@@ -118,7 +124,7 @@ export class Simulation {
       history: [],
       c: {
         nextAgent: 1, nextStruct: 1, nextSettlement: 1, births: 0, deaths: 0, starved: 0, thirst: 0, oldAge: 0, exposure: 0, other: 0,
-        structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0, knowers: [0, 0, 0], common: 0, fields: 0, nextAnimal: 1, hunted: 0, animalStarved: 0,
+        structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0, knowers: [0, 0, 0], common: 0, fields: 0, nextAnimal: 1, hunted: 0, animalStarved: 0, sick: 0, plagueCases: 0, plagueDead: 0,
       },
       possessed: -1,
     };
@@ -210,7 +216,7 @@ export class Simulation {
       home: o.home, partner: -1, mother: o.mother, father: o.father, children: [],
       dueTick: -1, pregFather: -1, lastBirth: -1e9,
       act: Act.Idle, tx: o.x, ty: o.y, targetId: -1, path: [], work: 0, moveCd: 0, nextThink: s.tick + 1 + (id % 8),
-      forageFail: 0, memFood: [], rel: [], mem: [], scores, controlled: false, skillForage: 0, skillBuild: 0, know: 0,
+      forageFail: 0, memFood: [], rel: [], mem: [], scores, controlled: false, skillForage: 0, skillBuild: 0, know: 0, sick: 0, immune: 0,
     };
     s.agents.push(a);
     this.byId.set(id, a);
@@ -247,6 +253,8 @@ export class Simulation {
     }
     s.c.deaths++;
     forget(this, a);
+    if (cause === 'sickness') s.c.plagueDead++;
+    endSickness(this, a, true);
     if (cause === 'starvation') s.c.starved++;
     else if (cause === 'thirst') s.c.thirst++;
     else if (cause === 'old age') s.c.oldAge++;
@@ -445,7 +453,7 @@ export class Simulation {
       return {
         ...base, alive: false, age: (p.died - p.born) / ticksPerYear(cfg), cause: p.cause, x: -1, y: -1, biome: '',
         full: 0, water: 0, energy: 0, health: 0, social: 0, invFood: 0, invWood: 0, act: 0, actName: '', scores: [],
-        pregnantDays: -1, partner: null, relations: [], memories: [], home: null, skillForage: 0, skillBuild: 0, knows: [], controlled: false,
+        pregnantDays: -1, partner: null, relations: [], memories: [], home: null, skillForage: 0, skillBuild: 0, knows: [], sickDays: 0, immune: false, controlled: false,
         ctx: { canDrink: false, tileFood: 0, tileWood: 0, near: '', partnerNear: false, canMate: false, canBuild: false, atHome: false, woodCost: cfg.hutWoodCost, canSow: false, farmer: false, field: false, prey: false },
       };
     }
@@ -482,7 +490,7 @@ export class Simulation {
       partner: a.partner >= 0 ? this.ref(a.partner) : null,
       relations, memories,
       home: home ? { id: home.id, food: home.food, settlement: set ? set.name : '' } : null,
-      skillForage: a.skillForage, skillBuild: a.skillBuild, knows: K_NAMES.filter((_, k) => (a.know >> k) & 1), controlled: a.controlled,
+      skillForage: a.skillForage, skillBuild: a.skillBuild, knows: K_NAMES.filter((_, k) => (a.know >> k) & 1), sickDays: Math.ceil(a.sick / cfg.ticksPerDay), immune: a.sick === 0 && s.tick < a.immune, controlled: a.controlled,
       ctx: {
         canDrink: world.waterDist[here] === 0, tileFood: world.food[here], tileWood: world.wood[here], near, partnerNear,
         canMate: partnerNear && canConceive(cfg, a, partner!, s.tick), canBuild: buildable && a.invWood >= cfg.hutWoodCost,
@@ -493,14 +501,14 @@ export class Simulation {
     };
   }
 
-  /** Packs living agents into buf (stride 9: id, x, y, stage, sex, skin, hair, act, settlement). Returns the count written. */
+  /** Packs living agents into buf (stride 10: id, x, y, stage, sex, skin, hair, act, settlement, sick). Returns the count written. */
   writeAgents(buf: Float32Array): number {
     const s = this.s;
     const cfg = s.cfg;
     const tpy = ticksPerYear(cfg);
     let o = 0;
     for (const a of s.agents) {
-      if (o + 9 > buf.length) break;
+      if (o + 10 > buf.length) break;
       const age = (s.tick - a.born) / tpy;
       buf[o++] = a.id;
       buf[o++] = a.x;
@@ -512,8 +520,9 @@ export class Simulation {
       buf[o++] = a.act === Act.Sleep && a.path.length === 0 ? -1 : a.act;
       const home = a.home >= 0 ? this.structById.get(a.home) : undefined;
       buf[o++] = home ? home.settlement : -1;
+      buf[o++] = a.sick > 0 ? 1 : 0;
     }
-    return o / 9;
+    return o / 10;
   }
 
   /** Packs living animals into buf (stride 3: id, x, y). Returns the count written. */
@@ -533,7 +542,7 @@ export class Simulation {
     for (const a of s.agents) {
       mix(a.id); mix(a.x); mix(a.y); mix(a.act);
       mix(a.full * 1e6); mix(a.water * 1e6); mix(a.energy * 1e6); mix(a.health * 1e6);
-      mix(a.invFood * 1e4); mix(a.partner); mix(a.home); mix(a.know);
+      mix(a.invFood * 1e4); mix(a.partner); mix(a.home); mix(a.know); mix(a.sick);
     }
     const food = s.world.food;
     let fs = 0;

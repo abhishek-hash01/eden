@@ -26,7 +26,7 @@ export interface WorldMsg {
 export interface LayersMsg {
   t: 'layers';
   wood: Uint8Array; // 0..3 density level
-  food: Uint8Array; // 0 stripped bare, 1 normal, 2 lush
+  food: Uint8Array; // 0 stripped bare, 1 normal, 2 lush, 3 parched by drought
   farm: Uint8Array; // 1 where the tile is a sown field
 }
 
@@ -47,10 +47,11 @@ export interface FrameStats {
   fields: number;
   animals: number;
   hunted: number; // so far this year
+  sick: number;
 }
 
 /** Per-agent stride in FrameMsg.agents. */
-export const AGENT_STRIDE = 9; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement
+export const AGENT_STRIDE = 10; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement, sick
 
 export interface FrameMsg {
   t: 'frame';

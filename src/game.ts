@@ -7,7 +7,7 @@ import { Renderer } from './render/renderer';
 import type { FrameStats, FromWorker, ToWorker } from './worker/protocol';
 import { SaveMeta, decodeState, deleteSave, encodeState, getSave, listSaves, putSave } from './save';
 
-export type Tool = 'inspect' | 'spawn' | 'herd' | 'bless' | 'rain' | 'smite' | 'heal' | 'raise' | 'lower';
+export type Tool = 'inspect' | 'spawn' | 'herd' | 'plague' | 'drought' | 'meteor' | 'bless' | 'rain' | 'smite' | 'heal' | 'raise' | 'lower';
 
 export interface ToolDef { id: Tool; glyph: string; name: string; hint: string; r: number; drag: boolean; color: string }
 export const TOOLS: ToolDef[] = [
@@ -18,6 +18,9 @@ export const TOOLS: ToolDef[] = [
   { id: 'rain', glyph: '☂', name: 'Rain', hint: 'Regrows food on the land at once.', r: 7, drag: true, color: '#82beff' },
   { id: 'heal', glyph: '✚', name: 'Heal', hint: 'Restores health, hunger and thirst of everyone in the circle.', r: 4, drag: false, color: '#ffaad2' },
   { id: 'smite', glyph: '⚡', name: 'Smite', hint: 'Lightning. Kills people, burns food, trees and huts.', r: 2, drag: false, color: '#ffffff' },
+  { id: 'plague', glyph: '☣', name: 'Sickness', hint: 'Infects everyone in the circle. It then spreads by itself, from person to person, wherever people are close together.', r: 3, drag: false, color: '#b4e66e' },
+  { id: 'drought', glyph: '☀', name: 'Drought', hint: 'For three years almost nothing grows on this land.', r: 9, drag: true, color: '#e6c86e' },
+  { id: 'meteor', glyph: '☄', name: 'Meteor', hint: 'Kills everything in the circle and leaves a crater.', r: 6, drag: false, color: '#ffb478' },
   { id: 'raise', glyph: '▲', name: 'Raise land', hint: 'Lifts terrain. Sea becomes land, land becomes mountain.', r: 4, drag: true, color: '#dcbe8c' },
   { id: 'lower', glyph: '▼', name: 'Lower land', hint: 'Sinks terrain. Whoever cannot reach the shore drowns.', r: 4, drag: true, color: '#78a0dc' },
 ];
@@ -47,7 +50,8 @@ export function describe(e: SimEvent): string {
     case 'possess': return `A god walks the earth as ${e.an}.`;
     case 'release': return `The god departs from ${e.an}.`;
     case 'divine':
-      return e.s === 'spawn' ? `${e.n} people step out of nothing.` : e.s === 'herd' ? 'A herd of animals appears where there was none.' : e.s === 'smite' ? `Lightning from a clear sky${e.n ? ` kills ${e.n}` : ''}.`
+      return e.s === 'spawn' ? `${e.n} people step out of nothing.` : e.s === 'herd' ? 'A herd of animals appears where there was none.'
+        : e.s === 'plague' ? `A sickness falls on ${e.n} people at once.` : e.s === 'drought' ? 'The rains fail. The land dries out.' : e.s === 'meteor' ? `A star falls from the sky${e.n ? ` and kills ${e.n}` : ''}.` : e.s === 'smite' ? `Lightning from a clear sky${e.n ? ` kills ${e.n}` : ''}.`
         : e.s === 'bless' ? 'The land is blessed and turns green.' : e.s === 'heal' ? `${e.n} are made whole by an unseen hand.` : e.s === 'rain' ? 'Rain falls out of season.'
         : e.s === 'raise' ? 'The land itself rises.' : 'The land sinks beneath the water.';
     case 'birth': return `${e.an} is born to ${e.bn}.`;
@@ -60,6 +64,7 @@ export function describe(e: SimEvent): string {
       return e.n === 0 ? `${e.an} discovers ${what}. No one alive knew it.` : `${e.an} works out alone ${what}.`;
     }
     case 'lost': return `${e.an} dies, and the knowledge of ${KNOW[e.s ?? ''] ?? e.s} dies with them. No one alive remembers it.`;
+    case 'plagueend': return `The sickness has burned itself out. ${e.s} caught it; ${e.n} died of it.`;
     case 'herdsgone': return 'The last of the wild herds is dead.';
     case 'common': return `Half the world now knows ${KNOW[e.s ?? ''] ?? e.s}.`;
   }
@@ -291,6 +296,9 @@ export class Game {
       case 'rain': this.command({ type: 'rain', x, y, r: def.r }); break;
       case 'smite': this.command({ type: 'smite', x, y, r: def.r }); break;
       case 'heal': this.command({ type: 'heal', x, y, r: def.r }); break;
+      case 'plague': this.command({ type: 'plague', x, y, r: def.r }); break;
+      case 'drought': this.command({ type: 'drought', x, y, r: def.r }); break;
+      case 'meteor': this.command({ type: 'meteor', x, y, r: def.r }); break;
       case 'raise': this.command({ type: 'terrain', x, y, r: def.r, delta: 0.035 }); break;
       case 'lower': this.command({ type: 'terrain', x, y, r: def.r, delta: -0.035 }); break;
       default: return;
@@ -354,6 +362,7 @@ export class Game {
       if (k === 'escape') { if (this.tool !== 'inspect') this.setTool('inspect'); else this.select(-1); }
       else if (k === 'f') this.toggleFollow();
       else if (k >= '1' && k <= '9') this.setTool(TOOLS[Number(k) - 1].id);
+      else if (k === '0' && TOOLS[9]) this.setTool(TOOLS[9].id);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
     window.addEventListener('blur', () => this.keys.clear());

@@ -71,6 +71,8 @@ export interface Agent {
   skillForage: number;
   skillBuild: number;
   know: number; // bitmask of what this person knows how to do (see agents/knowledge.ts)
+  sick: number; // ticks of sickness left, 0 = well
+  immune: number; // immune to the sickness until this tick
 }
 
 /** A wild grazing animal. */
@@ -169,6 +171,9 @@ export interface Counters {
   nextAnimal: number;
   hunted: number; // animals killed by hunters this year
   animalStarved: number; // animals starved this year
+  sick: number; // people sick right now
+  plagueCases: number; // in the current outbreak
+  plagueDead: number; // in the current outbreak
 }
 
 export interface SimState {

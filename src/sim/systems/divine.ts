@@ -1,7 +1,8 @@
 import { ticksPerYear } from '../core/config';
 import { rint, rnd } from '../core/rng';
 import type { Simulation } from '../sim';
-import { spawnAnimal } from './animals';
+import { killAnimal, spawnAnimal } from './animals';
+import { endSickness, infect } from './plague';
 import type { SimEvent } from '../core/state';
 import { randomGenome } from '../agents/genome';
 import { addRel, cheb } from '../agents/relations';
@@ -15,6 +16,9 @@ import { MortalDo, mortalAct, possess, release } from './mortal';
 export type Command =
   | { type: 'spawn'; x: number; y: number; n: number }
   | { type: 'herd'; x: number; y: number; n: number }
+  | { type: 'plague'; x: number; y: number; r: number }
+  | { type: 'drought'; x: number; y: number; r: number }
+  | { type: 'meteor'; x: number; y: number; r: number }
   | { type: 'bless'; x: number; y: number; r: number }
   | { type: 'rain'; x: number; y: number; r: number }
   | { type: 'smite'; x: number; y: number; r: number }
@@ -164,12 +168,46 @@ export function applyCommand(sim: Simulation, cmd: Command) {
       sim.near(cmd.x, cmd.y, cmd.r, (a) => {
         if (!a.alive) return;
         a.health = 1;
+        endSickness(sim, a, false); // the cured do not catch it again for years
         a.full = Math.max(a.full, 0.85);
         a.water = Math.max(a.water, 0.85);
         a.energy = Math.max(a.energy, 0.85);
         n++;
       });
       if (n) { seen('heal', cmd.r); sim.ev({ t: s.tick, type: 'divine', s: 'heal', x: cmd.x, y: cmd.y, n }); }
+      break;
+    }
+    case 'plague': {
+      let n = 0;
+      sim.near(cmd.x, cmd.y, cmd.r, (a) => { if (a.alive && infect(sim, a)) n++; });
+      if (n) sim.ev({ t: s.tick, type: 'divine', s: 'plague', x: cmd.x, y: cmd.y, n });
+      break;
+    }
+    case 'drought': {
+      const until = s.tick + s.cfg.droughtYears * ticksPerYear(s.cfg);
+      forTiles(sim, cmd.x, cmd.y, cmd.r, (j) => { if (world.foodCap[j] > 0 || world.farm[j] !== 0) world.drought[j] = until; });
+      seen('drought', cmd.r);
+      quiet(sim, { t: s.tick, type: 'divine', s: 'drought', x: cmd.x, y: cmd.y });
+      break;
+    }
+    case 'meteor': {
+      let killed = 0;
+      const victims: number[] = [];
+      sim.near(cmd.x, cmd.y, cmd.r, (a) => { if (a.alive) victims.push(a.id); });
+      for (const id of victims) { const a = sim.byId.get(id); if (a && a.alive) { sim.kill(a, 'the falling star'); killed++; } }
+      sim.nearAnimals(cmd.x, cmd.y, cmd.r, (an) => killAnimal(sim, an));
+      forTiles(sim, cmd.x, cmd.y, cmd.r, (j, f) => {
+        world.food[j] = 0;
+        world.wood[j] = 0;
+        if (world.farm[j] !== 0) { world.farm[j] = 0; s.c.fields--; }
+        world.elev[j] -= s.cfg.meteorDepth * f;
+        if (world.struct[j] >= 0) { const st = sim.structById.get(world.struct[j]); if (st) removeStructure(sim, st); }
+      });
+      reclassifyAll(sim);
+      sim.compact();
+      sim.rebuildGrid();
+      witness(sim, cmd.x, cmd.y, cmd.r + 30, 'miracle', 'meteor');
+      sim.ev({ t: s.tick, type: 'divine', s: 'meteor', x: cmd.x, y: cmd.y, n: killed });
       break;
     }
     case 'terrain': {

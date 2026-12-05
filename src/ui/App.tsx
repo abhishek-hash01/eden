@@ -38,7 +38,7 @@ function People({ game, list, years }: { game: Game; list: PersonRef[]; years?: 
 }
 
 const MIRACLE: Record<string, string> = {
-  spawn: 'Saw people step out of nothing', herd: 'Saw animals appear from empty air', smite: 'Saw lightning fall from a clear sky', bless: 'Saw barren land turn green', rain: 'Saw rain come from nowhere',
+  spawn: 'Saw people step out of nothing', herd: 'Saw animals appear from empty air', drought: 'Saw the rains fail for no reason', meteor: 'Saw a star fall and the earth burn', smite: 'Saw lightning fall from a clear sky', bless: 'Saw barren land turn green', rain: 'Saw rain come from nowhere',
   heal: 'Saw the sick made whole by no hand', raise: 'Saw the earth rise', lower: 'Saw the land sink into the sea',
 };
 const KNOW: Record<string, string> = { farming: 'farming', storage: 'how to store food', tools: 'toolmaking' };
@@ -51,6 +51,7 @@ function memoryText(m: InspectData['memories'][number]): string {
     case 'hunger': return 'Went hungry';
     case 'moved': return 'Left for new land';
     case 'miracle': return MIRACLE[m.s] ?? 'Saw something that cannot be explained';
+    case 'sick': return 'Fell sick';
     case 'discovered': return `Discovered ${KNOW[m.s] ?? m.s}, unaided`;
     case 'learned': return `Learned ${KNOW[m.s] ?? m.s} from ${m.who}`;
   }
@@ -104,6 +105,7 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
           <div class="kv"><span>Carrying</span><span>{d.invFood.toFixed(1)} food · {d.invWood.toFixed(1)} wood</span></div>
           <div class="kv"><span>Home</span><span>{d.home ? `${d.home.settlement || 'a lone hut'} · ${d.home.food.toFixed(0)} food stored` : 'none'}</span></div>
           <div class="kv"><span>Standing on</span><span>{d.ctx.field ? 'A sown field' : d.biome}</span></div>
+          {(d.sickDays > 0 || d.immune) && <div class="kv"><span>Sickness</span><span class={d.sickDays > 0 ? 'rival' : 'muted'}>{d.sickDays > 0 ? `sick, ${d.sickDays} more days if they live` : 'recovered, immune for now'}</span></div>}
           <div class="kv"><span>Knows</span><span>{d.knows.length ? d.knows.join(' · ') : <span class="muted">nothing beyond foraging</span>}</span></div>
           <div class="kv"><span>Partner</span><span>{d.partner ? <Person game={game} p={d.partner} /> : <span class="muted">none</span>}</span></div>
           <div class="kv top"><span>Children</span><People game={game} list={d.children} /></div>
@@ -335,9 +337,15 @@ export function App({ game }: { game: Game }) {
           <div class="panel tools">
             {TOOLS.map((t, i) => (
               <button class={game.tool === t.id ? 'tool on' : 'tool'} title={`${t.name} (${i + 1})`} onClick={() => game.setTool(t.id)}>
-                <span class="glyph">{t.glyph}</span><span class="tool-name">{t.name}</span><span class="key">{i + 1}</span>
+                <span class="glyph">{t.glyph}</span><span class="tool-name">{t.name}</span>{i < 10 && <span class="key">{(i + 1) % 10}</span>}
               </button>
             ))}
+            {s && s.sick > 0 && (
+              <div class="knowbox">
+                <div class="knowhead">Sickness</div>
+                <div class="kv"><span>Sick now</span><span class="rival">{s.sick} <span class="muted">of {s.pop}</span></span></div>
+              </div>
+            )}
             {s && (s.animals > 0 || s.hunted > 0) && (
               <div class="knowbox">
                 <div class="knowhead">The wild</div>
@@ -371,7 +379,7 @@ export function App({ game }: { game: Game }) {
       {panel === 'timelines' && <Timelines game={game} onClose={() => setPanel('')} />}
       {panel === 'new' && <NewWorld game={game} onClose={() => setPanel('')} />}
       {game.notice && <div class="notice">{game.notice}</div>}
-      {!mortal && <div class="keys muted">seed {game.seed} · Wheel zoom · drag or WASD move · Space pause · − / = speed · 1–9 powers · Esc cancel</div>}
+      {!mortal && <div class="keys muted">seed {game.seed} · Wheel zoom · drag or WASD move · Space pause · − / = speed · 1–9, 0 powers · Esc cancel</div>}
     </div>
   );
 }
