@@ -63,6 +63,8 @@ export interface InspectData {
   skillForage: number;
   skillBuild: number;
   knows: string[];
+  faith: number;
+  praying: boolean; // a prayer is waiting for an answer
   sickDays: number; // days of sickness left, 0 = well
   immune: boolean;
   controlled: boolean;
@@ -94,6 +96,8 @@ export class Simulation {
     if (!state.world.drought) state.world.drought = new Int32Array(w * h);
     if (state.c.sick === undefined) { state.c.sick = 0; state.c.plagueCases = 0; state.c.plagueDead = 0; }
     for (const a of state.agents) if (a.sick === undefined) { a.sick = 0; a.immune = 0; }
+    if (state.c.prayers === undefined) { state.c.prayers = 0; state.c.answered = 0; state.c.faithMark = 0; }
+    for (const a of state.agents) if (a.faith === undefined) { a.faith = 0; a.prayed = -1; }
     if (!state.animals) { state.animals = []; state.c.nextAnimal = 1; state.c.hunted = 0; state.c.animalStarved = 0; }
     for (const a of state.agents) { if (a.know === undefined) a.know = 0; while (a.scores.length < ACT_COUNT) a.scores.push(0); }
     this.pf = new Pathfinder(w * h);
@@ -124,7 +128,7 @@ export class Simulation {
       history: [],
       c: {
         nextAgent: 1, nextStruct: 1, nextSettlement: 1, births: 0, deaths: 0, starved: 0, thirst: 0, oldAge: 0, exposure: 0, other: 0,
-        structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0, knowers: [0, 0, 0], common: 0, fields: 0, nextAnimal: 1, hunted: 0, animalStarved: 0, sick: 0, plagueCases: 0, plagueDead: 0,
+        structVersion: 1, popRecord: 0, oldestAge: 0, firsts: 0, knowers: [0, 0, 0], common: 0, fields: 0, nextAnimal: 1, hunted: 0, animalStarved: 0, sick: 0, plagueCases: 0, plagueDead: 0, prayers: 0, answered: 0, faithMark: 0,
       },
       possessed: -1,
     };
@@ -216,7 +220,7 @@ export class Simulation {
       home: o.home, partner: -1, mother: o.mother, father: o.father, children: [],
       dueTick: -1, pregFather: -1, lastBirth: -1e9,
       act: Act.Idle, tx: o.x, ty: o.y, targetId: -1, path: [], work: 0, moveCd: 0, nextThink: s.tick + 1 + (id % 8),
-      forageFail: 0, memFood: [], rel: [], mem: [], scores, controlled: false, skillForage: 0, skillBuild: 0, know: 0, sick: 0, immune: 0,
+      forageFail: 0, memFood: [], rel: [], mem: [], scores, controlled: false, skillForage: 0, skillBuild: 0, know: 0, sick: 0, immune: 0, faith: 0, prayed: -1,
     };
     s.agents.push(a);
     this.byId.set(id, a);
@@ -359,7 +363,10 @@ export class Simulation {
     const mean: number[] = [];
     for (let g = 0; g < GENE_COUNT; g++) mean.push(0);
     let ageSum = 0;
+    let believers = 0, faithSum = 0;
     for (const a of s.agents) {
+      faithSum += a.faith;
+      if (a.faith >= 0.5) believers++;
       for (let g = 0; g < GENE_COUNT; g++) mean[g] += a.genes[g];
       ageSum += ageYears(s.cfg, a, s.tick);
     }
@@ -371,6 +378,7 @@ export class Simulation {
       starved: c.starved, thirst: c.thirst, oldAge: c.oldAge, exposure: c.exposure, other: c.other,
       huts: s.structures.length, settlements: s.settlements.filter((v) => v.ended < 0).length, meanGenes: mean, meanAge: ageSum / n,
       know: c.knowers.slice(), fields: c.fields, animals: s.animals.length, hunted: c.hunted,
+      believers, meanFaith: faithSum / n, prayers: c.prayers, answered: c.answered,
     };
     s.history.push(ys);
     // Chronicle entries derived from the year's real numbers.
@@ -384,6 +392,11 @@ export class Simulation {
     }
     c.births = c.deaths = c.starved = c.thirst = c.oldAge = c.exposure = c.other = 0;
     c.hunted = c.animalStarved = 0;
+    c.prayers = c.answered = 0;
+    // Belief, as counted in living heads this year.
+    if (believers > 0 && !(c.faithMark & 1)) { c.faithMark |= 1; this.ev({ t: s.tick, type: 'faith', s: 'rise', n: believers }); }
+    if (believers * 2 >= pop && pop >= 20 && !(c.faithMark & 2)) { c.faithMark |= 2; this.ev({ t: s.tick, type: 'faith', s: 'half', n: believers }); }
+    if (believers === 0 && c.faithMark & 1) { c.faithMark = 0; this.ev({ t: s.tick, type: 'faith', s: 'gone' }); }
     // Keep the event log bounded: old routine events go first.
     if (s.events.length > 40000) {
       const cut = s.events.length - 20000;
@@ -453,7 +466,7 @@ export class Simulation {
       return {
         ...base, alive: false, age: (p.died - p.born) / ticksPerYear(cfg), cause: p.cause, x: -1, y: -1, biome: '',
         full: 0, water: 0, energy: 0, health: 0, social: 0, invFood: 0, invWood: 0, act: 0, actName: '', scores: [],
-        pregnantDays: -1, partner: null, relations: [], memories: [], home: null, skillForage: 0, skillBuild: 0, knows: [], sickDays: 0, immune: false, controlled: false,
+        pregnantDays: -1, partner: null, relations: [], memories: [], home: null, skillForage: 0, skillBuild: 0, knows: [], faith: 0, praying: false, sickDays: 0, immune: false, controlled: false,
         ctx: { canDrink: false, tileFood: 0, tileWood: 0, near: '', partnerNear: false, canMate: false, canBuild: false, atHome: false, woodCost: cfg.hutWoodCost, canSow: false, farmer: false, field: false, prey: false },
       };
     }
@@ -490,7 +503,7 @@ export class Simulation {
       partner: a.partner >= 0 ? this.ref(a.partner) : null,
       relations, memories,
       home: home ? { id: home.id, food: home.food, settlement: set ? set.name : '' } : null,
-      skillForage: a.skillForage, skillBuild: a.skillBuild, knows: K_NAMES.filter((_, k) => (a.know >> k) & 1), sickDays: Math.ceil(a.sick / cfg.ticksPerDay), immune: a.sick === 0 && s.tick < a.immune, controlled: a.controlled,
+      skillForage: a.skillForage, skillBuild: a.skillBuild, knows: K_NAMES.filter((_, k) => (a.know >> k) & 1), faith: a.faith, praying: a.prayed >= 0, sickDays: Math.ceil(a.sick / cfg.ticksPerDay), immune: a.sick === 0 && s.tick < a.immune, controlled: a.controlled,
       ctx: {
         canDrink: world.waterDist[here] === 0, tileFood: world.food[here], tileWood: world.wood[here], near, partnerNear,
         canMate: partnerNear && canConceive(cfg, a, partner!, s.tick), canBuild: buildable && a.invWood >= cfg.hutWoodCost,
@@ -520,7 +533,7 @@ export class Simulation {
       buf[o++] = a.act === Act.Sleep && a.path.length === 0 ? -1 : a.act;
       const home = a.home >= 0 ? this.structById.get(a.home) : undefined;
       buf[o++] = home ? home.settlement : -1;
-      buf[o++] = a.sick > 0 ? 1 : 0;
+      buf[o++] = (a.sick > 0 ? 1 : 0) + (a.prayed >= 0 || a.act === Act.Pray ? 2 : 0);
     }
     return o / 10;
   }
@@ -542,7 +555,7 @@ export class Simulation {
     for (const a of s.agents) {
       mix(a.id); mix(a.x); mix(a.y); mix(a.act);
       mix(a.full * 1e6); mix(a.water * 1e6); mix(a.energy * 1e6); mix(a.health * 1e6);
-      mix(a.invFood * 1e4); mix(a.partner); mix(a.home); mix(a.know); mix(a.sick);
+      mix(a.invFood * 1e4); mix(a.partner); mix(a.home); mix(a.know); mix(a.sick); mix(a.faith * 1e6);
     }
     const food = s.world.food;
     let fs = 0;

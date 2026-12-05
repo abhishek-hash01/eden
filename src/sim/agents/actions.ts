@@ -7,6 +7,7 @@ import { addRel, ageYears, canConceive, cheb, closeKin, eligible, getRel } from 
 import { buildHut, joinHome, storeCap } from '../systems/structures';
 import { canSow } from '../systems/farming';
 import { killAnimal } from '../systems/animals';
+import { shareFaith } from '../systems/belief';
 import { K, teach, tryDiscover } from './knowledge';
 import { addMem } from './memory';
 
@@ -66,8 +67,11 @@ export function interact(sim: Simulation, a: Agent, b: Agent) {
   const kin = closeKin(a, b) ? 0.04 : 0;
   a.social = Math.min(1, a.social + 0.35);
   b.social = Math.min(1, b.social + 0.25);
-  addRel(a, b.id, 0.1 + kin);
-  addRel(b, a.id, 0.1 + kin);
+  // People who share a belief are drawn closer by it.
+  const creed = s.cfg.faithBond * 0.1 * Math.min(a.faith, b.faith);
+  addRel(a, b.id, 0.1 + kin + creed);
+  addRel(b, a.id, 0.1 + kin + creed);
+  shareFaith(sim, a, b);
   // Share knowledge of a foraging site.
   if (a.memFood.length > 0) remember(b, a.memFood[a.memFood.length - 1]);
   if (b.memFood.length > 0) remember(a, b.memFood[b.memFood.length - 1]);
@@ -264,6 +268,16 @@ export function execute(sim: Simulation, a: Agent) {
       }
       if (a.tx !== t.x || a.ty !== t.y) { a.tx = t.x; a.ty = t.y; if (a.work % 5 === 0) a.path.length = 0; }
       arrive(sim, a, 1);
+      break;
+    }
+    case Act.Pray: {
+      if (++a.work >= cfg.prayTicks) {
+        a.prayed = s.tick;
+        s.c.prayers++;
+        addMem(a, { t: s.tick, k: 'prayed' });
+        if (!(s.c.firsts & 64)) { s.c.firsts |= 64; s.events.push({ t: s.tick, type: 'first', s: 'prayer', a: a.id, an: a.name, x: a.x, y: a.y }); }
+        done(sim, a);
+      }
       break;
     }
     case Act.Follow: {

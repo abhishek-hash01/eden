@@ -3,6 +3,7 @@ import { rint, rnd } from '../core/rng';
 import type { Simulation } from '../sim';
 import { killAnimal, spawnAnimal } from './animals';
 import { endSickness, infect } from './plague';
+import { answerPrayers } from './belief';
 import type { SimEvent } from '../core/state';
 import { randomGenome } from '../agents/genome';
 import { addRel, cheb } from '../agents/relations';
@@ -134,6 +135,7 @@ export function applyCommand(sim: Simulation, cmd: Command) {
         world.food[j] = world.foodCap[j];
       });
       world.version++;
+      answerPrayers(sim, cmd.x, cmd.y, cmd.r + 4);
       seen('bless', cmd.r);
       quiet(sim, { t: s.tick, type: 'divine', s: 'bless', x: cmd.x, y: cmd.y });
       break;
@@ -143,6 +145,7 @@ export function applyCommand(sim: Simulation, cmd: Command) {
         world.food[j] = world.foodCap[j];
         world.wood[j] = Math.min(world.woodCap[j], world.wood[j] + world.woodCap[j] * 0.15);
       });
+      answerPrayers(sim, cmd.x, cmd.y, cmd.r + 4);
       seen('rain', cmd.r);
       quiet(sim, { t: s.tick, type: 'divine', s: 'rain', x: cmd.x, y: cmd.y });
       break;
@@ -174,6 +177,7 @@ export function applyCommand(sim: Simulation, cmd: Command) {
         a.energy = Math.max(a.energy, 0.85);
         n++;
       });
+      answerPrayers(sim, cmd.x, cmd.y, cmd.r);
       if (n) { seen('heal', cmd.r); sim.ev({ t: s.tick, type: 'divine', s: 'heal', x: cmd.x, y: cmd.y, n }); }
       break;
     }

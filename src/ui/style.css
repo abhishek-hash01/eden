@@ -32,7 +32,7 @@ input { background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0
 .tps { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 86px; text-align: right; }
 .seed { display: flex; align-items: center; gap: 8px; }
 
-.tools { top: 76px; left: 12px; display: flex; flex-direction: column; gap: 4px; padding: 8px; }
+.tools { top: 76px; left: 12px; display: flex; flex-direction: column; gap: 3px; padding: 8px; max-height: calc(100vh - 112px); overflow-y: auto; scrollbar-width: thin; }
 .tool { display: flex; align-items: center; gap: 10px; width: 172px; text-align: left; padding: 4px 8px; }
 .glyph { width: 22px; text-align: center; font-size: 17px; }
 .tool-name { flex: 1; }
@@ -103,6 +103,8 @@ button:disabled:hover { background: rgba(255, 255, 255, 0.05); border-color: rgb
 .chron-line.merged, .chron-line.discovery, .chron-line.common { color: var(--gold); }
 .chron-line.lost, .chron-line.herdsgone { color: #e39a86; }
 .chron-line.plagueend { color: #b4e66e; }
+.chron-line.faith { color: #ffe08a; }
+.ticker .faith { color: #ffe08a; }
 .ticker .plagueend { color: #b4e66e; }
 .ticker .herdsgone { color: #e39a86; }
 .ticker .discovery, .ticker .common { color: var(--gold); }

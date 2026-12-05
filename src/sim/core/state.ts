@@ -20,9 +20,10 @@ export const enum Act {
   Player = 14,
   Sow = 15,
   Hunt = 16,
+  Pray = 17,
 }
-export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting'];
-export const ACT_COUNT = 17;
+export const ACT_NAMES = ['Idle', 'Wandering', 'Finding water', 'Foraging', 'Eating', 'Sleeping', 'Gathering wood', 'Building a hut', 'Socialising', 'Courting', 'Storing food', 'Fetching food from home', 'Migrating', 'Following parent', 'Possessed', 'Sowing a field', 'Hunting', 'Praying'];
+export const ACT_COUNT = 18;
 
 export interface Relation { id: number; a: number } // affinity -1..1
 export interface Memory { t: number; k: string; id?: number; s?: string }
@@ -73,6 +74,8 @@ export interface Agent {
   know: number; // bitmask of what this person knows how to do (see agents/knowledge.ts)
   sick: number; // ticks of sickness left, 0 = well
   immune: number; // immune to the sickness until this tick
+  faith: number; // 0..1, belief that an unseen power acts in the world
+  prayed: number; // tick of a prayer still waiting for an answer, -1 if none
 }
 
 /** A wild grazing animal. */
@@ -148,6 +151,10 @@ export interface YearStats {
   fields: number;
   animals: number;
   hunted: number;
+  believers: number;
+  meanFaith: number;
+  prayers: number;
+  answered: number;
 }
 
 export interface Counters {
@@ -174,6 +181,9 @@ export interface Counters {
   sick: number; // people sick right now
   plagueCases: number; // in the current outbreak
   plagueDead: number; // in the current outbreak
+  prayers: number; // this year
+  answered: number; // this year
+  faithMark: number; // bitmask: 1 = belief exists, 2 = half the world believes
 }
 
 export interface SimState {

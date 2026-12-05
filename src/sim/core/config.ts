@@ -105,6 +105,19 @@ export interface SimConfig {
   droughtGrowth: number; // growth multiplier on drought-struck land
   droughtDecay: number; // share of standing food lost per day there
   meteorDepth: number; // how far the ground is driven down at the centre
+
+  // belief
+  faithWitness: number; // gained by seeing a miracle
+  faithTalk: number; // share of the gap closed when a doubter talks with a believer
+  faithDoubt: number; // share of the gap the believer loses in the same talk
+  faithChildDaily: number; // share of the gap to a nearby parent closed per day
+  faithDecayYear: number; // lost per year with nothing to sustain it
+  faithBond: number; // extra affinity between two believers who spend time together
+  prayThreshold: number; // faith needed before someone in trouble will pray
+  prayTicks: number;
+  prayerWindowDays: number; // how long a prayer waits for an answer
+  faithAnswered: number;
+  faithUnanswered: number;
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
@@ -200,6 +213,18 @@ export const DEFAULT_CONFIG: SimConfig = {
   droughtGrowth: 0.1,
   droughtDecay: 0.03,
   meteorDepth: 0.14,
+
+  faithWitness: 0.4,
+  faithTalk: 0.1,
+  faithDoubt: 0.02,
+  faithChildDaily: 0.02,
+  faithDecayYear: 0.03,
+  faithBond: 0.5,
+  prayThreshold: 0.25,
+  prayTicks: 6,
+  prayerWindowDays: 3,
+  faithAnswered: 0.3,
+  faithUnanswered: 0.12,
 };
 
 export const ticksPerYear = (c: SimConfig) => c.ticksPerDay * c.daysPerYear;

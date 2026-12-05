@@ -52,6 +52,9 @@ function memoryText(m: InspectData['memories'][number]): string {
     case 'moved': return 'Left for new land';
     case 'miracle': return MIRACLE[m.s] ?? 'Saw something that cannot be explained';
     case 'sick': return 'Fell sick';
+    case 'prayed': return 'Prayed for help';
+    case 'answered': return 'Their prayer was answered';
+    case 'unanswered': return 'Prayed, and nothing came';
     case 'discovered': return `Discovered ${KNOW[m.s] ?? m.s}, unaided`;
     case 'learned': return `Learned ${KNOW[m.s] ?? m.s} from ${m.who}`;
   }
@@ -128,6 +131,8 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
               <span class="num">{s.v.toFixed(2)}</span>
             </div>
           ))}
+          <Bar label="Belief" v={d.faith} color="#ffe08a" wide />
+          {d.praying && <div class="muted small">Has prayed and is waiting for an answer.</div>}
           <div class="kv"><span>Foraging skill</span><span>{Math.round(d.skillForage * 100)}%</span></div>
           <div class="kv"><span>Building skill</span><span>{Math.round(d.skillBuild * 100)}%</span></div>
         </div>
@@ -340,6 +345,13 @@ export function App({ game }: { game: Game }) {
                 <span class="glyph">{t.glyph}</span><span class="tool-name">{t.name}</span>{i < 10 && <span class="key">{(i + 1) % 10}</span>}
               </button>
             ))}
+            {s && (s.believers > 0 || s.praying > 0) && (
+              <div class="knowbox" title="Belief begins only when people see a miracle. It spreads when they talk and fades when prayers go unanswered.">
+                <div class="knowhead">Belief</div>
+                <div class="kv"><span>Believers</span><span>{s.believers} <span class="muted">of {s.pop}</span></span></div>
+                {s.praying > 0 && <div class="kv click" onClick={() => game.showPrayer()}><span class="gold">Prayers waiting</span><span class="gold">{s.praying} ▸</span></div>}
+              </div>
+            )}
             {s && s.sick > 0 && (
               <div class="knowbox">
                 <div class="knowhead">Sickness</div>

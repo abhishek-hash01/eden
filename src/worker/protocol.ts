@@ -48,10 +48,13 @@ export interface FrameStats {
   animals: number;
   hunted: number; // so far this year
   sick: number;
+  believers: number;
+  praying: number; // prayers waiting for an answer right now
+  prayAt: number; // tile index of one of them, -1 if none
 }
 
 /** Per-agent stride in FrameMsg.agents. */
-export const AGENT_STRIDE = 10; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement, sick
+export const AGENT_STRIDE = 10; // id, x, y, stage, sex, skin, hair, act (-1 asleep), settlement, flags (1 sick, 2 praying)
 
 export interface FrameMsg {
   t: 'frame';

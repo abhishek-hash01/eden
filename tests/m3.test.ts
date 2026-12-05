@@ -175,3 +175,54 @@ describe('sickness, drought and meteor', () => {
     }
   });
 });
+
+describe('belief', () => {
+  it('never arises in a world where no god has acted', () => {
+    const sim = Simulation.create({ ...small, seed: 6 });
+    run(sim, 480 * 8);
+    expect(sim.s.agents.every((a) => a.faith === 0 && a.prayed === -1)).toBe(true);
+    expect(sim.s.events.some((e) => e.type === 'faith' || (e.type === 'first' && e.s === 'prayer'))).toBe(false);
+  }, 60000);
+
+  it('begins in those who witness a miracle, reaches others only through people, and fades without more', () => {
+    const sim = Simulation.create({ ...small, seed: 6 });
+    run(sim, 480);
+    const t = sim.s.agents[0];
+    sim.applyCommand({ type: 'rain', x: t.x, y: t.y, r: 7 });
+    const far = (a: { x: number; y: number }) => Math.max(Math.abs(a.x - t.x), Math.abs(a.y - t.y)) > 16;
+    const saw = sim.s.agents.filter((a) => a.faith > 0);
+    expect(saw.length).toBeGreaterThan(0);
+    for (const a of saw) { expect(far(a)).toBe(false); expect(a.mem.some((m) => m.k === 'miracle')).toBe(true); }
+    const sawIds = new Set(saw.map((a) => a.id));
+    const before = sim.s.agents.reduce((n, a) => n + a.faith, 0);
+    run(sim, 480 * 2);
+    // Some who saw nothing now believe a little: they were told, or raised in it.
+    expect(sim.s.agents.some((a) => a.faith > 0 && !sawIds.has(a.id))).toBe(true);
+    run(sim, 480 * 40);
+    const after = sim.s.agents.reduce((n, a) => n + a.faith, 0);
+    expect(after).toBeLessThan(before * 0.5);
+  }, 120000);
+
+  it('a prayer answered in time deepens faith; a prayer met with silence erodes it', () => {
+    const base = Simulation.create({ ...small, seed: 6 });
+    run(base, 200);
+    const pick = base.s.agents.find((a) => (base.s.tick - a.born) / 480 > 16)!;
+    pick.faith = 0.8; pick.health = 0.3;
+    let guard = 0;
+    while (pick.prayed < 0 && guard++ < 400) { pick.health = Math.min(pick.health, 0.3); base.step(); }
+    expect(pick.prayed).toBeGreaterThanOrEqual(0);
+    expect(pick.mem.some((m) => m.k === 'prayed')).toBe(true);
+    const f0 = pick.faith;
+    const silent = new Simulation(structuredClone(base.s));
+    base.applyCommand({ type: 'heal', x: pick.x, y: pick.y, r: 4 });
+    expect(pick.prayed).toBe(-1);
+    expect(pick.faith).toBeGreaterThan(f0);
+    expect(pick.mem.some((m) => m.k === 'answered')).toBe(true);
+    const other = silent.byId.get(pick.id)!;
+    for (let k = 0; k < 20 * 6 && other.alive && other.prayed >= 0; k++) silent.step();
+    if (other.alive) {
+      expect(other.faith).toBeLessThan(f0);
+      expect(other.mem.some((m) => m.k === 'unanswered')).toBe(true);
+    }
+  }, 60000);
+});

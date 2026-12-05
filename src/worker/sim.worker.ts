@@ -70,12 +70,17 @@ function postFrame() {
   const na = sim.writeAnimals(abuf);
   const cfg = s.cfg;
   const day = Math.floor(s.tick / cfg.ticksPerDay);
+  let believers = 0, praying = 0, prayAt = -1;
+  for (const a of s.agents) {
+    if (a.faith >= 0.5) believers++;
+    if (a.prayed >= 0) { praying++; if (prayAt < 0) prayAt = a.y * s.world.w + a.x; }
+  }
   const msg: FrameMsg = {
     t: 'frame', tick: s.tick, n, agents: buf, animals: abuf, na,
     stats: {
       pop: s.agents.length, year: Math.floor(s.tick / ticksPerYear(cfg)), day: day % cfg.daysPerYear, season: seasonOf(cfg, s.tick),
       tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths, seed: cfg.seed,
-      know: s.c.knowers.slice(), fields: s.c.fields, animals: s.animals.length, hunted: s.c.hunted, sick: s.c.sick,
+      know: s.c.knowers.slice(), fields: s.c.fields, animals: s.animals.length, hunted: s.c.hunted, sick: s.c.sick, believers, praying, prayAt,
     },
     possessed: s.possessed,
     fresh,

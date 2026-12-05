@@ -324,12 +324,22 @@ export class Renderer {
           ctx.restore();
         } else ctx.drawImage(this.sprites.people, sx, sy, SPR_W, SPR_H, dx, dy, Math.round(SPR_W * z), Math.round(SPR_H * z));
       }
-      if (a[o + 9] === 1 && !dots) {
+      const flags = a[o + 9];
+      if (flags & 2 && !dots) {
+        // Waiting on a prayer: a small gold flame over the head.
+        const u = Math.max(1, Math.round(z * 0.9));
+        ctx.fillStyle = '#ffe08a';
+        ctx.fillRect(Math.round(wx * z + ox - u / 2), Math.round((wy - SPR_H - 2.5) * z + oy), u, u * 2);
+      } else if (flags & 2) {
+        ctx.fillStyle = '#ffe08a';
+        ctx.fillRect(Math.round(wx * z + ox - 1), Math.round(wy * z + oy - 4), 3, 3);
+      }
+      if (flags & 1 && !dots) {
         // Sick: a green mark over the head, shown for exactly as long as the simulation says they are ill.
         ctx.fillStyle = '#b4e66e';
         const u = Math.max(1, Math.round(z * 0.9));
         ctx.fillRect(Math.round(wx * z + ox - u / 2), Math.round((wy - SPR_H - 1) * z + oy), u, u);
-      } else if (a[o + 9] === 1) {
+      } else if (flags & 1) {
         ctx.fillStyle = '#b4e66e';
         ctx.fillRect(Math.round(wx * z + ox - 1), Math.round(wy * z + oy - 1), 3, 3);
       }

@@ -17,6 +17,7 @@ export function witness(sim: Simulation, x: number, y: number, r: number, k: str
   sim.near(x, y, r, (a) => {
     if (ageYears(st.cfg, a, st.tick) < st.cfg.infantYears) return;
     addMem(a, { t: st.tick, k, s });
+    if (k === 'miracle') a.faith = Math.min(1, a.faith + st.cfg.faithWitness);
     n++;
   });
   return n;

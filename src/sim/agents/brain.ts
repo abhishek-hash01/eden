@@ -225,6 +225,12 @@ export function decide(sim: Simulation, a: Agent) {
     }
   }
 
+  // --- prayer: a believer in real trouble, with no prayer already waiting ---
+  if (a.faith >= cfg.prayThreshold && a.prayed < 0) {
+    const trouble = Math.max(1 - a.health, a.sick > 0 ? 0.8 : 0, a.full < 0.2 && noFoodSeen ? 0.75 : 0);
+    if (trouble > 0.45) sc[Act.Pray] = trouble * (0.4 + 0.8 * a.faith);
+  }
+
   // --- movement ---
   if (isChild && carer) {
     const d = cheb(a.x, a.y, carer.x, carer.y);
@@ -247,7 +253,7 @@ export function decide(sim: Simulation, a: Agent) {
 
   // Keep going if the same long-running action is still valid.
   if (best === a.act) {
-    if (best === Act.Sleep || best === Act.Build || best === Act.Migrate || best === Act.Deposit || best === Act.Drink || best === Act.Wander || best === Act.Sow) return;
+    if (best === Act.Sleep || best === Act.Build || best === Act.Migrate || best === Act.Deposit || best === Act.Drink || best === Act.Wander || best === Act.Sow || best === Act.Pray) return;
     if (best === Act.Forage && world.food[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.GatherWood && world.wood[a.ty * W + a.tx] >= 0.3) return;
     if (best === Act.Hunt && sim.animalById.has(a.targetId)) return;
@@ -294,6 +300,9 @@ export function decide(sim: Simulation, a: Agent) {
       break;
     case Act.Sow:
       setAction(sim, a, Act.Sow, sowTarget, -1, 600);
+      break;
+    case Act.Pray:
+      a.act = Act.Pray; a.path = []; a.targetId = -1; a.work = 0;
       break;
     case Act.Hunt:
       setAction(sim, a, Act.Hunt, prey!.y * W + prey!.x, prey!.id, 600);

@@ -38,7 +38,7 @@ export function describe(e: SimEvent): string {
   switch (e.type) {
     case 'first':
       return e.s === 'birth' ? `${e.an} is born: the first child of this world.` : e.s === 'death' ? `${e.an} is the first to die, of ${e.bn}, aged ${e.n}.`
-        : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : e.s === 'field' ? `${e.an} puts seed in the ground: the first sown field.` : e.s === 'hunt' ? `${e.an} brings down a wild animal: the first hunt.` : `${e.an} raises the first hut.`;
+        : e.s === 'bond' ? `${e.an} and ${e.bn} become the first couple.` : e.s === 'field' ? `${e.an} puts seed in the ground: the first sown field.` : e.s === 'hunt' ? `${e.an} brings down a wild animal: the first hunt.` : e.s === 'prayer' ? `${e.an}, in trouble, asks the unseen for help: the first prayer.` : `${e.an} raises the first hut.`;
     case 'founded': return `The settlement of ${e.s} is founded.`;
     case 'abandoned': return `${e.s} lies abandoned. At its height ${e.n} lived there.`;
     case 'merged': return `${e.s} and ${e.bn} have grown together. They are one settlement now, called ${e.bn}.`;
@@ -65,6 +65,7 @@ export function describe(e: SimEvent): string {
     }
     case 'lost': return `${e.an} dies, and the knowledge of ${KNOW[e.s ?? ''] ?? e.s} dies with them. No one alive remembers it.`;
     case 'plagueend': return `The sickness has burned itself out. ${e.s} caught it; ${e.n} died of it.`;
+    case 'faith': return e.s === 'rise' ? `${e.n} people now believe that an unseen power acts in the world.` : e.s === 'half' ? 'Half the world now believes in the unseen power.' : 'No one alive believes in the unseen any more.';
     case 'herdsgone': return 'The last of the wild herds is dead.';
     case 'common': return `Half the world now knows ${KNOW[e.s ?? ''] ?? e.s}.`;
   }
@@ -223,6 +224,16 @@ export class Game {
     this.command({ type: 'release' });
     this.mortalId = -1;
     this.emit(true);
+  }
+
+  /** Move the view to someone whose prayer is waiting. */
+  showPrayer() {
+    const at = this.stats?.prayAt ?? -1;
+    const v = this.renderer.view;
+    if (at < 0 || !v) return;
+    this.renderer.cam.x = ((at % v.w) + 0.5) * 8;
+    this.renderer.cam.y = (Math.floor(at / v.w) + 0.5) * 8;
+    if (this.renderer.cam.zoom < 2.5) this.renderer.cam.zoom = 2.5;
   }
 
   mortal(what: MortalDo, dx = 0, dy = 0) {

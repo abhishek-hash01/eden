@@ -8,6 +8,7 @@ import { ageYears, cheb } from './relations';
 import { addMem } from './memory';
 import { teach } from './knowledge';
 import { endSickness, spread } from '../systems/plague';
+import { dailyFaith } from '../systems/belief';
 
 /** Per-tick physiology. Returns false if the agent died. */
 export function tickNeeds(sim: Simulation, a: Agent, season: number): boolean {
@@ -87,6 +88,7 @@ export function daily(sim: Simulation, a: Agent): boolean {
     if (rnd(s.rng) < p) { sim.kill(a, 'old age'); return false; }
   }
   if (a.sick > 0) spread(sim, a);
+  dailyFaith(sim, a, age < cfg.maturityBase);
   if (a.dueTick >= 0 && s.tick >= a.dueTick) giveBirth(sim, a);
   if (age < cfg.maturityBase) {
     for (const pid of [a.mother, a.father]) {
