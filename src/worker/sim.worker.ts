@@ -8,7 +8,7 @@ import { CREED_COUNT } from '../sim/systems/belief';
 import { hallOf, isGate, subjectsOf, titleOf } from '../sim/systems/society';
 import type { SimEvent } from '../sim/core/state';
 import { SaveMeta, decodeState, encodeState, getSave, putSave } from '../save';
-import { AGENT_STRIDE, ExportMsg, FrameMsg, HistoryMsg, LayersMsg, LoadedMsg, SavedMsg, SkipMsg, SkipSummary, StructView, ToWorker, WorldMsg } from './protocol';
+import { AGENT_STRIDE, EraMsg, ExportMsg, FrameMsg, HistoryMsg, LayersMsg, LoadedMsg, SavedMsg, SkipMsg, SkipSummary, StructView, ToWorker, WorldMsg } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -69,7 +69,7 @@ function startSkip(years: number) {
 function skipProgress(done: boolean): SkipMsg {
   const s = sim!.s, k = skip!, tpy = ticksPerYear(s.cfg);
   const secs = Math.max(0.001, (performance.now() - k.started) / 1000);
-  return { t: 'skip', done, fromYear: Math.floor(k.fromTick / tpy) + 1, year: Math.floor(s.tick / tpy) + 1, toYear: Math.floor(k.toTick / tpy) + 1, pop: s.agents.length, yearsPerSec: (s.tick - k.fromTick) / tpy / secs };
+  return { t: 'skip', done, fromYear: sim!.year(k.fromTick), year: sim!.year(s.tick), toYear: sim!.year(k.toTick), pop: s.agents.length, yearsPerSec: (s.tick - k.fromTick) / tpy / secs };
 }
 
 function finishSkip() {
@@ -80,14 +80,15 @@ function finishSkip() {
   const rows = s.history.filter((r) => r.year > y0 && r.year <= y1);
   const mid = s.tick % tpy !== 0; // stopped part-way through a year: that year's counters are not in a yearly record yet
   const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((m, r) => m + f(r), 0);
-  let popMin = k.popFrom, popMinYear = y0 + 1, popMax = k.popFrom, popMaxYear = y0 + 1;
+  const fromYear = sim.year(k.fromTick);
+  let popMin = k.popFrom, popMinYear = fromYear, popMax = k.popFrom, popMaxYear = fromYear;
   for (const r of rows) {
     // A yearly record is taken as the year ends, which is the first moment of the next one.
-    if (r.pop < popMin) { popMin = r.pop; popMinYear = r.year + 1; }
-    if (r.pop > popMax) { popMax = r.pop; popMaxYear = r.year + 1; }
+    if (r.pop < popMin) { popMin = r.pop; popMinYear = sim.year(r.year * tpy); }
+    if (r.pop > popMax) { popMax = r.pop; popMaxYear = sim.year(r.year * tpy); }
   }
   const summary: SkipSummary = {
-    fromYear: y0 + 1, toYear: y1 + 1, seconds: (performance.now() - k.started) / 1000,
+    fromYear, toYear: sim.year(s.tick), seconds: (performance.now() - k.started) / 1000,
     stopped: k.stop && s.tick < k.toTick && s.agents.length > 0, extinct: s.agents.length === 0,
     popFrom: k.popFrom, popTo: s.agents.length, popMin, popMinYear, popMax, popMaxYear,
     births: sum((r) => r.births) + (mid ? c.births : 0) - k.base.births, deaths: sum((r) => r.deaths) + (mid ? c.deaths : 0) - k.base.deaths,
@@ -168,14 +169,14 @@ function postFrame(quiet = false) {
   const cfg = s.cfg;
   const day = Math.floor(s.tick / cfg.ticksPerDay);
   let believers = 0, praying = 0, prayAt = -1;
-  const tpy = ticksPerYear(cfg);
+  const year = (tick: number) => sim!.year(tick);
   const prophets: FrameMsg['stats']['faith']['prophets'] = [];
   const creeds = new Array<number>(CREED_COUNT).fill(0);
   let captives = 0;
   for (const a of s.agents) {
     if (a.faith >= 0.5) believers++;
     if (a.master >= 0) captives++;
-    if (a.prophet >= 0) prophets.push({ id: a.id, name: a.name, x: a.x, y: a.y, since: Math.floor(a.prophet / tpy) + 1 });
+    if (a.prophet >= 0) prophets.push({ id: a.id, name: a.name, x: a.x, y: a.y, since: year(a.prophet) });
     if (a.creed > 0) creeds[a.creed]++;
     if (a.prayed >= 0) { praying++; if (prayAt < 0) prayAt = a.y * s.world.w + a.x; }
   }
@@ -183,7 +184,7 @@ function postFrame(quiet = false) {
   for (const f of s.feuds) {
     if (f.war < 0) continue;
     const A = s.settlements.find((v) => v.id === f.a), B = s.settlements.find((v) => v.id === f.b);
-    if (A && B) wars.push({ a: f.a, b: f.b, an: A.name, bn: B.name, dead: f.dead, year: Math.floor(f.war / ticksPerYear(cfg)) + 1 });
+    if (A && B) wars.push({ a: f.a, b: f.b, an: A.name, bn: B.name, dead: f.dead, year: year(f.war) });
   }
   const rule: FrameMsg['stats']['rule'] = { leaders: 0, halls: 0, walled: 0, captives, realms: [] };
   for (const v of s.settlements) {
@@ -204,7 +205,7 @@ function postFrame(quiet = false) {
   const msg: FrameMsg = {
     t: 'frame', tick: s.tick, n, agents: buf, animals: abuf, na,
     stats: {
-      pop: s.agents.length, year: Math.floor(s.tick / ticksPerYear(cfg)), day: day % cfg.daysPerYear, season: seasonOf(cfg, s.tick),
+      pop: s.agents.length, year: year(s.tick) - 1, day: day % cfg.daysPerYear, season: seasonOf(cfg, s.tick),
       tod: (s.tick % cfg.ticksPerDay) / cfg.ticksPerDay, tps: measuredTps, huts: s.structures.length, births: s.c.births, deaths: s.c.deaths, seed: cfg.seed,
       know: s.c.knowers.slice(), fields: s.c.fields, animals: s.animals.length, hunted: s.c.hunted, sick: s.c.sick, believers, praying, prayAt,
       raids: s.c.raids, killed: s.c.killed, wars, rule,
@@ -218,15 +219,16 @@ function postFrame(quiet = false) {
   if (!quiet) {
     // A long backlog (a world just loaded, or centuries just passed) goes across in bigger pieces.
     const step = s.events.length - evCursor > 400 ? 4000 : 400;
-    if (evCursor < s.events.length) msg.events = s.events.slice(evCursor, evCursor + step);
+    if (evCursor < s.events.length) msg.events = s.events.slice(evCursor, evCursor + step).map((e) => ({ ...e, year: year(e.t) }));
     if (evCursor > s.events.length) evCursor = s.events.length; // the log was trimmed
     else evCursor = Math.min(s.events.length, evCursor + step);
+    if (fresh) msg.era = s.era?.latest ?? null;
     fresh = false;
   }
   if (s.c.structVersion !== sentStruct) {
     sentStruct = s.c.structVersion;
     msg.structs = s.structures.map((st): StructView => ({ id: st.id, x: st.x, y: st.y, settlement: st.settlement, food: st.food, kind: st.kind, raising: st.kind === 2 && st.need > 0 }));
-    msg.settlements = s.settlements.filter((v) => v.ended < 0);
+    msg.settlements = s.settlements.filter((v) => v.ended < 0).map((v) => ({ ...v, foundedYear: year(v.founded) }));
   }
   if (inspectId >= 0 && (inspectDirty || now - lastInspect > 180)) { lastInspect = now; inspectDirty = false; sim.rebuildGrid(); msg.inspect = sim.inspect(inspectId); }
   ctx.postMessage(msg, [buf.buffer, abuf.buffer]);
@@ -302,7 +304,7 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
     case 'save':
       if (sim) {
         const s = sim.s;
-        const meta: SaveMeta = { id: m.id, name: m.name, seed: s.cfg.seed, year: Math.floor(s.tick / ticksPerYear(s.cfg)) + 1, pop: s.agents.length, savedAt: Date.now(), auto: m.auto, scenario: m.scenario, cam: m.cam };
+        const meta: SaveMeta = { id: m.id, name: m.name, seed: s.cfg.seed, year: sim.year(s.tick), pop: s.agents.length, savedAt: Date.now(), auto: m.auto, scenario: m.scenario, cam: m.cam };
         const done = (ok: boolean) => { const msg: SavedMsg = { t: 'saved', ok, auto: m.auto, meta }; ctx.postMessage(msg); };
         // The store copies the whole world at the moment of the call, so the simulation can go straight on.
         putSave({ ...meta, state: s }).then(() => done(true), () => done(false));
@@ -311,18 +313,35 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
     case 'export':
       if (sim) {
         const s = sim.s;
-        const msg: ExportMsg = { t: 'export', blob: new Blob([encodeState(s)], { type: 'application/json' }), seed: s.cfg.seed, year: Math.floor(s.tick / ticksPerYear(s.cfg)) + 1 };
+        const msg: ExportMsg = { t: 'export', blob: new Blob([encodeState(s)], { type: 'application/json' }), seed: s.cfg.seed, year: sim.year(s.tick) };
         ctx.postMessage(msg);
       }
       break;
     case 'skip':
       startSkip(m.years);
       break;
+    case 'era': {
+      const report = sim && !skip ? sim.jumpEra(m.years) : null;
+      if (report) {
+        tps = 0;
+        acc = 0;
+        inspectDirty = true;
+        postFrame();
+      }
+      const msg: EraMsg = { t: 'era', report };
+      ctx.postMessage(msg);
+      break;
+    }
     case 'stopskip':
       if (skip) skip.stop = true;
       break;
     case 'history':
-      if (sim) { const msg: HistoryMsg = { t: 'history', rows: sim.s.history }; ctx.postMessage(msg); }
+      if (sim) {
+        const tpy = ticksPerYear(sim.s.cfg);
+        const rows = sim.s.history.map((r) => ({ ...r, year: sim!.year(r.year * tpy - 1) }));
+        const msg: HistoryMsg = { t: 'history', rows };
+        ctx.postMessage(msg);
+      }
       break;
     case 'speed':
       tps = m.tps;

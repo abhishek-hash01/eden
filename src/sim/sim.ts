@@ -12,6 +12,7 @@ import { addMem } from './agents/memory';
 import { K_COUNT, K_NAMES, forget } from './agents/knowledge';
 import { canSow } from './systems/farming';
 import { endSickness } from './systems/plague';
+import { calendarYear, projectEra } from './systems/era';
 import { CREED_COUNT, CREED_NAMES, findListener } from './systems/belief';
 import { findFoe, hasGrudge, rebuildWars, yearlyFeuds } from './systems/conflict';
 import { M_NAMES, Node, U_COUNT, U_NAMES, forgetRecipes, parse, recomputeBonus, wantToMake } from './systems/craft';
@@ -534,9 +535,18 @@ export class Simulation {
     applyCommand(this, cmd);
   }
 
+  jumpEra(years: number) {
+    const report = projectEra(this.s, years);
+    if (!report) return null;
+    // Land on the next tick so events recorded before the jump keep their original dates.
+    this.ev({ t: this.s.tick + 1, type: 'era', n: years });
+    this.step();
+    return report;
+  }
+
   // ---------- views ----------
-  private year(t: number) {
-    return Math.floor(t / ticksPerYear(this.s.cfg)) + 1;
+  year(t: number) {
+    return calendarYear(this.s, t);
   }
 
   private ref(id: number): PersonRef | null {

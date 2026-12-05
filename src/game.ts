@@ -1,10 +1,11 @@
 // Glue between the simulation worker, the renderer and the UI. Holds no simulation logic.
 import type { SimConfig } from './sim/core/config';
-import type { SimEvent, Settlement, YearStats } from './sim/core/state';
+import type { SimEvent, YearStats } from './sim/core/state';
+import { validEraYears, type EraReport } from './sim/systems/era';
 import type { Command, InspectData } from './sim/sim';
 import type { MortalDo } from './sim/systems/mortal';
 import { Renderer } from './render/renderer';
-import type { FrameStats, FromWorker, SkipMsg, SkipSummary, ToWorker } from './worker/protocol';
+import type { FrameMsg, FrameStats, FromWorker, SkipMsg, SkipSummary, ToWorker } from './worker/protocol';
 import { U_NAMES } from './sim/systems/craft';
 import { SaveMeta, deleteSave, listSaves } from './save';
 
@@ -84,6 +85,7 @@ export function describe(e: SimEvent, god = ''): string {
     case 'milestone': return `The world now holds ${e.n} people.`;
     case 'famine': return `A year of hunger: ${e.n} starve.`;
     case 'extinct': return 'The last human is dead. The world is silent.';
+    case 'era': return `An Era Jump projects ${(e.n ?? 0).toLocaleString('en-US')} years of discoveries.`;
     case 'record': return `${e.an} dies aged ${e.n}, older than anyone before.`;
     case 'possess': return `A god walks the earth as ${e.an}.`;
     case 'release': return `The god departs from ${e.an}.`;
@@ -130,7 +132,7 @@ export class Game {
   private lastEmit = 0;
   stats: FrameStats | null = null;
   inspect: InspectData | null = null;
-  settlements: Settlement[] = [];
+  settlements: NonNullable<FrameMsg['settlements']> = [];
   tool: Tool = 'inspect';
   speed = 1;
   private prevSpeed = 1;
@@ -169,6 +171,9 @@ export class Game {
   /** Time being let pass, and what came of it. */
   skip: SkipMsg | null = null;
   skipSummary: SkipSummary | null = null;
+  eraReport: EraReport | null = null;
+  eraPending = false;
+  eraError = '';
   /** One record per year the world has lived, asked for when the charts are opened. */
   history: YearStats[] | null = null;
   private pendingCam: SaveMeta['cam'] | null = null;
@@ -222,6 +227,7 @@ export class Game {
     this.tick = this.savedTick = -1;
     this.lastSaved = 0;
     this.skip = null; this.skipSummary = null; this.history = null;
+    this.eraReport = null; this.eraPending = false; this.eraError = '';
     if (this.persisted === null && navigator.storage?.persist) navigator.storage.persist().then((ok) => { this.persisted = ok; this.emit(true); }, () => { this.persisted = false; });
   }
 
@@ -240,7 +246,7 @@ export class Game {
 
   /** Write the world being played to this browser's storage, over its own earlier copy. */
   autosave() {
-    if (!this.started || this.skip || this.tick < 0 || this.tick === this.savedTick) return;
+    if (!this.started || this.skip || this.eraPending || this.tick < 0 || this.tick === this.savedTick) return;
     this.savedTick = this.tick;
     const r = this.renderer, v3 = r.view3d;
     this.send({ t: 'save', id: `auto-${this.worldId}`, name: `Seed ${this.seed}`, auto: true, scenario: this.scenario, cam: { x: r.cam.x, y: r.cam.y, zoom: r.cam.zoom, yaw: v3 ? v3.yaw : 0, pitch: v3 ? v3.pitch : 0.62 } });
@@ -304,7 +310,7 @@ export class Game {
   // ---------- time ----------
   /** Let years go by as fast as this machine can work them out. Every tick is still simulated; nothing is estimated. */
   letTimePass(years: number) {
-    if (!this.started || this.skip || this.mortalId >= 0 || !this.stats || this.stats.pop === 0) return;
+    if (!this.started || this.skip || this.eraPending || this.mortalId >= 0 || !this.stats || this.stats.pop === 0) return;
     years = Math.max(1, Math.min(MAX_SKIP_YEARS, Math.round(years)));
     this.skipSummary = null;
     this.tool = 'inspect';
@@ -315,6 +321,17 @@ export class Game {
   }
   stopSkip() { this.send({ t: 'stopskip' }); }
   closeSummary() { this.skipSummary = null; this.emit(true); }
+
+  jumpEra(years: number): boolean {
+    if (!this.started || this.skip || this.eraPending || this.mortalId >= 0 || !this.stats?.pop || !validEraYears(years)) return false;
+    this.eraPending = true;
+    this.eraError = '';
+    this.tool = 'inspect';
+    this.renderer.cursor = null;
+    this.send({ t: 'era', years });
+    this.emit(true);
+    return true;
+  }
 
   private onSkip(m: SkipMsg) {
     if (!m.done) { this.skip = m; this.emit(); return; }
@@ -438,6 +455,19 @@ export class Game {
     else if (m.t === 'saved') this.onSaved(m);
     else if (m.t === 'loaded') this.onLoaded(m);
     else if (m.t === 'skip') this.onSkip(m);
+    else if (m.t === 'era') {
+      if (!this.eraPending) return;
+      this.eraPending = false;
+      if (m.report) {
+        this.eraReport = m.report;
+        this.speed = 0;
+        this.history = null;
+        this.autosave();
+      } else {
+        this.eraError = 'An Era Jump needs a living world and no other time advance in progress.';
+      }
+      this.emit(true);
+    }
     else if (m.t === 'history') { this.history = m.rows; this.emit(true); }
     else if (m.t === 'export') {
       const a = document.createElement('a');
@@ -457,6 +487,7 @@ export class Game {
       }
       this.tick = m.tick;
       this.stats = m.stats;
+      if (m.era !== undefined) this.eraReport = m.era;
       this.seed = m.stats.seed;
       if (m.settlements) this.settlements = m.settlements;
       if (m.inspect !== undefined) this.inspect = m.inspect;
@@ -479,12 +510,12 @@ export class Game {
     if (old.length) { for (const s of old) { try { await deleteSave(s.id); } catch { /* already gone */ } } this.refreshSaves(); }
   }
 
-  private logEvent(e: SimEvent, pop: number, bulk: boolean) {
+  private logEvent(e: FrameMsg['events'][number], pop: number, bulk: boolean) {
     const text = describe(e, this.stats?.faith.name ?? '');
     if (!text) return;
     // Repeat discoveries, and things made that set no record, are kept with the births and deaths.
     const routine = ROUTINE.has(e.type) || (e.type === 'discovery' && (e.n ?? 0) > 0) || (e.type === 'invention' && !e.n) || e.type === 'reinvention';
-    const line: ChronLine = { t: e.t, year: Math.floor(e.t / 480) + 1, text, kind: e.type === 'first' ? 'founded' : e.type, routine, x: e.x, y: e.y, a: e.a, b: e.b };
+    const line: ChronLine = { t: e.t, year: e.year, text, kind: e.type === 'first' ? 'founded' : e.type, routine, x: e.x, y: e.y, a: e.a, b: e.b };
     if (routine) { this.routine.push(line); if (this.routine.length > 1500) this.routine.splice(0, 300); }
     else { this.chronicle.push(line); if (this.chronicle.length > 4000) this.chronicle.splice(0, 500); }
     if (bulk) return;
@@ -530,7 +561,7 @@ export class Game {
       return { d: Math.hypot(q.x - p.x, q.y - p.y), a: Math.atan2(q.y - p.y, q.x - p.x), mx: (p.x + q.x) / 2, my: (p.y + q.y) / 2 };
     };
     canvas.addEventListener('pointerdown', (e) => {
-      if (!this.started || this.skip) return;
+      if (!this.started || this.skip || this.eraPending) return;
       const touch = e.pointerType === 'touch';
       if (touch) {
         this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -603,7 +634,7 @@ export class Game {
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       const k = e.key.toLowerCase();
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (!this.started || this.skip) return; // no world to act on, or time is passing
+      if (!this.started || this.skip || this.eraPending) return; // no world to act on, or time is passing
       this.keys.add(k);
       if (k === ' ') { e.preventDefault(); this.togglePause(); return; }
       if (k === '=' || k === '+') { this.setSpeed(this.speed + 1); return; }

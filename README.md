@@ -9,10 +9,11 @@ You are the god of that world. You can watch, change the land, send rain or a me
 - Nothing is sent anywhere. Worlds are saved in your own browser, and the game works offline after the first visit.
 - Works with mouse and keyboard, and with touch on a phone or tablet.
 - What people make is not picked from a list. They combine materials with a few operations and keep what works better than what they had.
+- Era Jump advances the calendar by 1,000 to 10 million years. It uses the world's living population, settlements, farming, and crafts to project scientific milestones. The current people and map carry forward, and the milestones appear in the projection report.
 
 ## What it does not do
 
-- A million years is out of reach: the browser steps about one simulated year per second at 500 people.
+- Detailed time skips run up to 1,000 years at a time. The browser steps about one simulated year per second at 500 people.
 - A following fades within about fifteen years of its last prophet dying unless the god keeps tending it.
 - No run so far shows natural selection separating harsh worlds from lush ones, and metal was smelted in one test world of three.
 

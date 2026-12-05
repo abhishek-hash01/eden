@@ -1,6 +1,7 @@
 import type { SimConfig } from './config';
 import type { RngState } from './rng';
 import type { World } from '../world/world';
+import type { EraState } from '../systems/era';
 
 export const enum Act {
   Idle = 0,
@@ -303,6 +304,7 @@ export interface SimState {
   recipes: Recipe[];
   events: SimEvent[];
   history: YearStats[];
+  era?: EraState;
   c: Counters;
   possessed: number; // id of the person the player inhabits, -1 if none
   /** What the player has made of themselves: the name people know them by, and the commandment last given. */

@@ -496,7 +496,7 @@ export function App({ game }: { game: Game }) {
         <div class="title">EDEN</div>
         {s && (
           <>
-            <div class="stat"><b>Year {s.year + 1}</b><span>{SEASON_NAMES[s.season]}, day {s.day + 1}</span></div>
+            <div class="stat"><b>Year {(s.year + 1).toLocaleString('en-US')}</b><span>{SEASON_NAMES[s.season]}, day {s.day + 1}</span></div>
             <div class="stat"><b>{s.pop}</b><span>people</span></div>
             <div class="stat click" onClick={() => toggle('settlements')}><b>{game.settlements.length}</b><span>settlements ▾</span></div>
             <div class="stat huts"><b>{s.huts}</b><span>huts</span></div>
@@ -518,7 +518,7 @@ export function App({ game }: { game: Game }) {
           <button class={panel === 'chronicle' ? 'on' : ''} onClick={() => toggle('chronicle')}>Chronicle</button>
           <button class="wide-only" onClick={() => toggle('history')}>Charts</button>
           <button class="wide-only" onClick={() => toggle('faith')}>Following</button>
-          <button class="descend" disabled={mortal} title="Run decades or centuries without drawing them, then see what happened" onClick={() => toggle('time')}>Let time pass</button>
+          <button class="descend" disabled={mortal} title="Simulate every day or project discoveries across millions of years" onClick={() => toggle('time')}>Let time pass</button>
         </div>
         <button class={menu ? 'menu-btn on' : 'menu-btn'} aria-label="Menu" onClick={() => setMenu(!menu)}>☰</button>
         <div class={menu ? 'seed open' : 'seed'} onClick={() => setMenu(false)}>
@@ -552,7 +552,7 @@ export function App({ game }: { game: Game }) {
             ].filter(Boolean);
             return (
               <div class="set-row click" onClick={() => { game.renderer.focusTile(v.x, v.y, Math.max(game.renderer.cam.zoom, 4)); setPanel(''); }}>
-                <div class="kv"><span class="gold">{v.name}</span><span>{v.pop} people · {v.huts} huts · since Year {Math.floor(v.founded / 480) + 1}</span></div>
+                <div class="kv"><span class="gold">{v.name}</span><span>{v.pop} people · {v.huts} huts · since {yearText(v.foundedYear)}</span></div>
                 {facts.length > 0 && <div class="muted small">{facts.join(' · ')}</div>}
               </div>
             );

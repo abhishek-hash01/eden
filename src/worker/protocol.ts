@@ -2,6 +2,7 @@ import type { SimConfig } from '../sim/core/config';
 import type { SimEvent, Settlement, YearStats } from '../sim/core/state';
 import type { SaveMeta } from '../save';
 import type { Command, InspectData } from '../sim/sim';
+import type { EraReport } from '../sim/systems/era';
 
 export type ToWorker =
   | { t: 'init'; cfg: Partial<SimConfig> }
@@ -15,6 +16,7 @@ export type ToWorker =
   | { t: 'import'; text: string; name: string }
   /** Run this many years flat out, sending only progress and a frame now and then. */
   | { t: 'skip'; years: number }
+  | { t: 'era'; years: number }
   | { t: 'stopskip' }
   | { t: 'history' };
 
@@ -85,9 +87,11 @@ export interface FrameMsg {
   animals: Float32Array;
   na: number;
   structs?: StructView[];
-  settlements?: Settlement[];
+  settlements?: (Settlement & { foundedYear: number })[];
   stats: FrameStats;
-  events: SimEvent[];
+  events: (SimEvent & { year: number })[];
+  /** The saved projection is sent on the first frame of a world. */
+  era?: EraReport | null;
   inspect?: InspectData | null;
   possessed: number;
   /** True on the first frame of a new or loaded world: the client should drop what it knew. */
@@ -119,5 +123,6 @@ export interface SkipSummary {
 }
 export interface SkipMsg { t: 'skip'; done: boolean; fromYear: number; year: number; toYear: number; pop: number; yearsPerSec: number; summary?: SkipSummary }
 export interface HistoryMsg { t: 'history'; rows: YearStats[] }
+export type EraMsg = { t: 'era'; report: EraReport | null };
 
-export type FromWorker = WorldMsg | LayersMsg | FrameMsg | SavedMsg | LoadedMsg | ExportMsg | SkipMsg | HistoryMsg;
+export type FromWorker = WorldMsg | LayersMsg | FrameMsg | SavedMsg | LoadedMsg | ExportMsg | SkipMsg | HistoryMsg | EraMsg;

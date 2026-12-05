@@ -5,6 +5,7 @@ import type { ComponentChildren } from 'preact';
 import { Game, MAX_SKIP_YEARS } from '../game';
 import type { YearStats } from '../sim/core/state';
 import { CREED_NAMES, CREED_RULES } from '../sim/systems/belief';
+import { MAX_ERA_YEARS, MIN_ERA_YEARS, validEraYears } from '../sim/systems/era';
 import type { SkipSummary } from '../worker/protocol';
 
 export type Panel = '' | 'chronicle' | 'timelines' | 'new' | 'settlements' | 'world' | 'guide' | 'time' | 'faith' | 'history';
@@ -96,7 +97,7 @@ export function Guide({ game, onClose }: { game: Game; onClose: () => void }) {
           </div>
           <div>
             <div class="sub">Time</div>
-            <p>Pause, or run at 1×, 4×, 16× or as fast as the machine allows. <b>Let time pass</b> runs decades or centuries without drawing them and then tells you what happened.</p>
+            <p>Pause, or run at 1×, 4×, 16× or as fast as the machine allows. Open <b>Let time pass</b> to simulate decades or centuries and see what happened. Choose <b>Era Jump</b> there to project discoveries over thousands or millions of years.</p>
           </div>
           <div>
             <div class="sub">Act</div>
@@ -123,34 +124,90 @@ export function Guide({ game, onClose }: { game: Game; onClose: () => void }) {
 
 // ---------- time ----------
 export function LetTimePass({ game, onClose }: { game: Game; onClose: () => void }) {
+  const report = game.eraReport;
+  const [mode, setMode] = useState<'exact' | 'era'>(report ? 'era' : 'exact');
   const [custom, setCustom] = useState('');
+  const [eraCustom, setEraCustom] = useState('');
   const rate = game.settings.rate;
   const pop = game.stats?.pop ?? 0;
   const go = (y: number) => { game.letTimePass(y); onClose(); };
-  const blocked = game.mortalId >= 0 ? 'Return to the heavens first: time cannot be let pass while you walk as a mortal.' : pop === 0 ? 'No one is alive. There is nothing for time to change.' : '';
+  const jump = (years: number) => { if (game.jumpEra(years)) setEraCustom(''); };
+  const blocked = game.mortalId >= 0 ? 'Return to the heavens before advancing time.' : pop === 0 ? 'There is no living population to carry forward.' : '';
+  const latest = report?.discoveries.filter((discovery) => discovery.year > report.fromYear) ?? [];
+  const earlier = report?.discoveries.filter((discovery) => discovery.year <= report.fromYear) ?? [];
   return (
     <div class="modal-back" onClick={onClose}>
       <div class="panel modal" onClick={(e) => e.stopPropagation()}>
-        <div class="panel-head"><span class="panel-title">Let time pass</span><button class="x" onClick={onClose}>×</button></div>
-        <p class="muted">Look away, and come back generations later. Every person's every day is still worked out by the same rules; nothing is estimated. The world is simply not drawn while it runs, and you can stop it at any moment.</p>
-        {blocked ? <p class="rival">{blocked}</p> : (
+        <div class="panel-head"><span class="panel-title">Let time pass</span><button class="x" aria-label="Close time controls" onClick={onClose}>×</button></div>
+        <div class="tabs" role="group" aria-label="How to advance time">
+          <button class={mode === 'exact' ? 'on' : ''} aria-pressed={mode === 'exact'} onClick={() => setMode('exact')}>Simulate years</button>
+          <button class={mode === 'era' ? 'on' : ''} aria-pressed={mode === 'era'} onClick={() => setMode('era')}>Era Jump</button>
+        </div>
+        {mode === 'exact' ? (
           <>
-            <div class="skip-choices">
-              {[10, 50, 100, 250, 500].map((y) => (
-                <button class="skip-choice" onClick={() => go(y)}><b>{y} years</b>{rate > 0 && <span>about {span(y / rate)}</span>}</button>
-              ))}
-            </div>
-            <div class="save-row">
-              <input class="grow" inputMode="numeric" placeholder={`another number of years, up to ${num(MAX_SKIP_YEARS)}`} value={custom} onInput={(e) => setCustom((e.target as HTMLInputElement).value.replace(/\D/g, '').slice(0, 4))} />
-              <button disabled={!Number(custom)} onClick={() => go(Number(custom))}>Go</button>
+            <p class="muted">Every person lives through each day by the usual rules. Map drawing pauses while time runs, and you can stop at any moment.</p>
+            {blocked ? <p class="rival">{blocked}</p> : (
+              <>
+                <div class="skip-choices">
+                  {[10, 50, 100, 250, 500].map((y) => (
+                    <button key={y} class="skip-choice" disabled={game.eraPending} onClick={() => go(y)}><b>{y} years</b>{rate > 0 && <span>about {span(y / rate)}</span>}</button>
+                  ))}
+                </div>
+                <div class="save-row">
+                  <input class="grow" aria-label="Custom simulation years" inputMode="numeric" placeholder={`another number of years, up to ${num(MAX_SKIP_YEARS)}`} value={custom} disabled={game.eraPending} onInput={(e) => setCustom((e.target as HTMLInputElement).value.replace(/\D/g, '').slice(0, 4))} />
+                  <button disabled={game.eraPending || Number(custom) < 1 || Number(custom) > MAX_SKIP_YEARS} onClick={() => go(Number(custom))}>Go</button>
+                </div>
+              </>
+            )}
+            <div class="muted small">
+              {rate > 0
+                ? `Last run: ${rate >= 10 ? Math.round(rate) : rate.toFixed(1)} years a second. A larger population takes longer to simulate.`
+                : 'Run time depends on this machine and the size of the population.'}
             </div>
           </>
+        ) : (
+          <>
+            <p class="muted">Project approximate science milestones from your world’s population, settlements, farming and known crafts. Your current people and map carry forward. Discoveries appear in the projection while gameplay stays the same.</p>
+            {blocked ? <p class="rival">{blocked}</p> : (
+              <>
+                <div class="skip-choices">
+                  {[MIN_ERA_YEARS, 10_000, 100_000, 1_000_000, MAX_ERA_YEARS].map((years) => (
+                    <button key={years} class="skip-choice" disabled={game.eraPending} onClick={() => jump(years)}><b>{num(years)}</b><span>years</span></button>
+                  ))}
+                </div>
+                <label class="sub" htmlFor="era-years">Custom jump in years</label>
+                <form class="save-row" onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!game.eraPending && validEraYears(Number(eraCustom))) jump(Number(eraCustom));
+                }}>
+                  <input id="era-years" class="grow" type="number" inputMode="numeric" min={MIN_ERA_YEARS} max={MAX_ERA_YEARS} step={1} value={eraCustom} disabled={game.eraPending} onInput={(e) => setEraCustom((e.target as HTMLInputElement).value)} aria-describedby="era-range" />
+                  <button type="submit" disabled={game.eraPending || !validEraYears(Number(eraCustom))}>Jump</button>
+                </form>
+                <div id="era-range" class="muted small">{num(MIN_ERA_YEARS)} to {num(MAX_ERA_YEARS)} whole years.</div>
+              </>
+            )}
+            {game.eraError && <p class="rival" role="alert">{game.eraError}</p>}
+            {!report && !game.eraPending && <p class="muted small">Your projected discoveries and their dates will appear here after your first jump.</p>}
+            {report && (
+              <div class="facts">
+                <div class="sub">Latest jump</div>
+                <Fact label="Years">{num(report.fromYear)} → {num(report.toYear)}</Fact>
+                <Fact label="Science milestones">
+                  {latest.length ? `${num(latest.length)} reached during this jump.` : 'No new milestones were reached during this jump.'}
+                  {' '}{report.remaining ? `${num(report.remaining)} still to reach.` : 'All milestones have been reached.'}
+                </Fact>
+                {latest.map((discovery) => (
+                  <Fact key={discovery.name} label={discovery.name}><b>Year {num(discovery.year)}</b> · {discovery.detail}</Fact>
+                ))}
+                {earlier.length > 0 && <div class="sub">Earlier discoveries</div>}
+                {earlier.map((discovery) => (
+                  <Fact key={discovery.name} label={discovery.name}><b>Year {num(discovery.year)}</b> · {discovery.detail}</Fact>
+                ))}
+              </div>
+            )}
+          </>
         )}
-        <div class="muted small">
-          {rate > 0
-            ? `The last time, this machine worked out ${rate >= 10 ? Math.round(rate) : rate.toFixed(1)} years a second; a bigger population is slower. At that pace a million years would take about ${span(1e6 / rate)}, and the record of every person who ever lived would outgrow the browser long before then. So ${num(MAX_SKIP_YEARS)} years at a time is the most offered. Go again as often as you like.`
-            : `How long it takes depends on this machine and on how many people are alive; the first run measures it. A million years is out of reach for a simulation that follows every person, so ${num(MAX_SKIP_YEARS)} years at a time is the most offered. Go again as often as you like.`}
-        </div>
+        {game.eraPending && <p class="muted small" role="status">Projecting science milestones…</p>}
       </div>
     </div>
   );
@@ -272,7 +329,7 @@ function niceMax(v: number): number {
 }
 
 /**
- * One measure over the years: a single line on its own scale. Charts on one screen share the hovered year,
+ * One measure over the years, with a separate line for each run of recorded years. Charts share the hovered year,
  * so pointing at a famine in one shows the same year in all the others.
  */
 export function Chart({ title, xs, ys, hover, setHover, per }: { title: string; xs: number[]; ys: number[]; hover: number; setHover: (i: number) => void; per?: boolean }) {
@@ -291,21 +348,44 @@ export function Chart({ title, xs, ys, hover, setHover, per }: { title: string; 
   const H = 132, L = 40, R = 10, T = 8, B = 20;
   const n = ys.length;
   const top = niceMax(Math.max(...ys));
-  const px = (i: number) => L + (n > 1 ? (i / (n - 1)) * (W - L - R) : 0);
   const py = (v: number) => T + (1 - v / top) * (H - T - B);
-  const path = useMemo(() => ys.map((v, i) => `${i ? 'L' : 'M'}${px(i).toFixed(1)} ${py(v).toFixed(1)}`).join(''), [ys, top, W]);
+  const { positions, runs } = useMemo(() => {
+    const starts = [0];
+    for (let i = 1; i < n; i++) {
+      if (xs[i] > xs[i - 1] + 1) starts.push(i);
+    }
+    const plotWidth = W - L - R;
+    const gapCount = starts.length - 1;
+    const gapWidth = Math.min(26, plotWidth / (2 * Math.max(1, gapCount)));
+    const yearWidth = n > 1 ? (plotWidth - gapCount * gapWidth) / (n - 1) : 0;
+    const positions: number[] = [];
+    const runs = starts.map((first, j) => {
+      const last = (starts[j + 1] ?? n) - 1;
+      let line = '';
+      for (let i = first; i <= last; i++) {
+        const x = L + i * yearWidth + j * gapWidth;
+        positions.push(x);
+        line += `${i === first ? 'M' : 'L'}${x.toFixed(1)} ${py(ys[i]).toFixed(1)}`;
+      }
+      const area = `${line}L${positions[last].toFixed(1)} ${py(0)}L${positions[first].toFixed(1)} ${py(0)}Z`;
+      return { first, last, line, area };
+    });
+    return { positions, runs };
+  }, [xs, ys, top, W]);
   const ref = useRef<SVGSVGElement>(null);
   const at = (e: PointerEvent) => {
     const r = ref.current!.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * W;
-    setHover(Math.max(0, Math.min(n - 1, Math.round(((x - L) / (W - L - R)) * (n - 1)))));
+    const right = positions.findIndex((position) => position >= x);
+    if (right <= 0) setHover(right < 0 ? n - 1 : 0);
+    else setHover(x - positions[right - 1] < positions[right] - x ? right - 1 : right);
   };
   const i = hover >= 0 && hover < n ? hover : n - 1;
   const ticks = top % 2 === 0 || top >= 10 ? [0, top / 2, top] : [0, top];
-  const xt = n > 2 ? [0, Math.floor((n - 1) / 2), n - 1] : [0, n - 1];
+  const xt = n > 2 && (runs.length === 1 || W >= 300) ? [0, Math.floor((n - 1) / 2), n - 1] : [0, n - 1];
   return (
     <div class="chart" ref={box}>
-      <div class="chart-head"><span class="chart-title">{title}</span><span class="chart-read"><b>{num(ys[i])}</b>{per ? ' in' : ' ·'} Year {xs[i]}</span></div>
+      <div class="chart-head"><span class="chart-title">{title}</span><span class="chart-read"><b>{num(ys[i])}</b>{per ? ' in' : ' ·'} Year {num(xs[i])}</span></div>
       <svg ref={ref} width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title} by year`} onPointerMove={at} onPointerDown={at} onPointerLeave={() => setHover(-1)}>
         {ticks.map((t) => (
           <>
@@ -313,11 +393,14 @@ export function Chart({ title, xs, ys, hover, setHover, per }: { title: string; 
             <text class="tick" x={L - 6} y={py(t) + 3.5} text-anchor="end">{num(t)}</text>
           </>
         ))}
-        {xt.map((k, j) => <text class="tick" x={px(k)} y={H - 5} text-anchor={j === 0 ? 'start' : j === xt.length - 1 ? 'end' : 'middle'}>{j === 0 ? `Year ${xs[k]}` : xs[k]}</text>)}
-        <path class="area" d={`${path}L${px(n - 1).toFixed(1)} ${py(0)}L${px(0).toFixed(1)} ${py(0)}Z`} />
-        <path class="line" d={path} />
-        {hover >= 0 && hover < n && <line class="cross" x1={px(i)} x2={px(i)} y1={T} y2={H - B} />}
-        <circle class="dot" cx={px(i)} cy={py(ys[i])} r="4" />
+        {xt.map((k, j) => <text class="tick" x={positions[k]} y={H - 5} text-anchor={j === 0 ? 'start' : j === xt.length - 1 ? 'end' : 'middle'}>{j === 0 ? `Year ${num(xs[k])}` : num(xs[k])}</text>)}
+        {runs.map(({ first, last, line, area }) => first === last ? (
+          first !== i && <circle key={first} class="dot" cx={positions[first]} cy={py(ys[first])} r="4" />
+        ) : (
+          <g key={first}><path class="area" d={area} /><path class="line" d={line} /></g>
+        ))}
+        {hover >= 0 && hover < n && <line class="cross" x1={positions[i]} x2={positions[i]} y1={T} y2={H - B} />}
+        <circle class="dot" cx={positions[i]} cy={py(ys[i])} r="4" />
       </svg>
     </div>
   );
@@ -346,6 +429,7 @@ export function History({ game, onClose }: { game: Game; onClose: () => void }) 
   const rows = game.history ?? [];
   const xs = useMemo(() => rows.map((r) => r.year), [rows]);
   const cols = useMemo(() => SERIES.map((s) => rows.map(s.get)), [rows]);
+  const hasGaps = xs.some((year, i) => i > 0 && year > xs[i - 1] + 1);
   const stride = Math.max(1, Math.ceil(rows.length / 40));
   return (
     <div class="modal-back" onClick={onClose}>
@@ -355,8 +439,12 @@ export function History({ game, onClose }: { game: Game; onClose: () => void }) 
           <label class="muted"><input type="checkbox" checked={table} onChange={(e) => setTable((e.target as HTMLInputElement).checked)} /> as numbers</label>
           <button class="x" onClick={onClose}>×</button>
         </div>
-        <div class="muted small">Counted by the simulation at the end of each year. Each chart has its own scale; point at any year to read all of them at once.</div>
-        {rows.length < 2 && <div class="muted">Two full years have not passed yet. Come back later, or let time pass.</div>}
+        <div class="muted small">
+          History records completed simulation years. {hasGaps && (table ? 'The year numbers jump across projected eras. ' : 'Breaks in the charts mark projected eras and compress those gaps. ')}
+          {!table && 'Each chart has its own scale. Point at a recorded year to read it across all charts.'}
+        </div>
+        {game.eraReport && <div class="muted small">Latest Era Jump · Year {num(game.eraReport.fromYear)} → Year {num(game.eraReport.toYear)}</div>}
+        {rows.length < 2 && <div class="muted">Complete two simulation years to see the history here.</div>}
         {rows.length >= 2 && !table && (
           <div class="viz-root charts">
             {SERIES.map((s, k) => <Chart title={s.title} xs={xs} ys={cols[k]} hover={hover} setHover={setHover} per={s.per} />)}
@@ -367,10 +455,10 @@ export function History({ game, onClose }: { game: Game; onClose: () => void }) 
             <table class="nums">
               <thead><tr><th>Year</th>{SERIES.map((s) => <th>{s.short}</th>)}</tr></thead>
               <tbody>
-                {rows.filter((_, i) => i % stride === stride - 1 || i === rows.length - 1).map((r) => <tr><td>{r.year}</td>{SERIES.map((s) => <td>{num(s.get(r))}</td>)}</tr>)}
+                {rows.filter((_, i) => i % stride === stride - 1 || i === rows.length - 1).map((r) => <tr><td>{num(r.year)}</td>{SERIES.map((s) => <td>{num(s.get(r))}</td>)}</tr>)}
               </tbody>
             </table>
-            {stride > 1 && <div class="muted small">Every {stride}th year is listed.</div>}
+            {stride > 1 && <div class="muted small">Showing every {stride}th recorded year and the latest one.</div>}
           </div>
         )}
       </div>
