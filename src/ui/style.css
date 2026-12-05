@@ -104,6 +104,7 @@ button:disabled:hover { background: rgba(255, 255, 255, 0.05); border-color: rgb
 .chron-line.lost, .chron-line.herdsgone { color: #e39a86; }
 .chron-line.plagueend { color: #b4e66e; }
 .chron-line.faith { color: #ffe08a; }
+.gene-in { flex: 1; width: auto; padding: 0; accent-color: #f0d48a; }
 .ticker .faith { color: #ffe08a; }
 .ticker .plagueend { color: #b4e66e; }
 .ticker .herdsgone { color: #e39a86; }

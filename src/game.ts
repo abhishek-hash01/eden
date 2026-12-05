@@ -50,7 +50,7 @@ export function describe(e: SimEvent): string {
     case 'possess': return `A god walks the earth as ${e.an}.`;
     case 'release': return `The god departs from ${e.an}.`;
     case 'divine':
-      return e.s === 'spawn' ? `${e.n} people step out of nothing.` : e.s === 'herd' ? 'A herd of animals appears where there was none.'
+      return e.s === 'spawn' ? `${e.n} people step out of nothing.` : e.s === 'herd' ? 'A herd of animals appears where there was none.' : e.s === 'gene' ? `Something reaches into ${e.an} and remakes what they will pass on.`
         : e.s === 'plague' ? `A sickness falls on ${e.n} people at once.` : e.s === 'drought' ? 'The rains fail. The land dries out.' : e.s === 'meteor' ? `A star falls from the sky${e.n ? ` and kills ${e.n}` : ''}.` : e.s === 'smite' ? `Lightning from a clear sky${e.n ? ` kills ${e.n}` : ''}.`
         : e.s === 'bless' ? 'The land is blessed and turns green.' : e.s === 'heal' ? `${e.n} are made whole by an unseen hand.` : e.s === 'rain' ? 'Rain falls out of season.'
         : e.s === 'raise' ? 'The land itself rises.' : 'The land sinks beneath the water.';

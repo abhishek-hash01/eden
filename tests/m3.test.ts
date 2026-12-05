@@ -226,3 +226,28 @@ describe('belief', () => {
     }
   }, 60000);
 });
+
+describe('gene editing', () => {
+  it('rewrites a living person through the command stream, in the body and in the record their children inherit from', () => {
+    const mk = () => {
+      const sim = Simulation.create({ ...small, seed: 8 });
+      run(sim, 100);
+      const a = sim.s.agents[3];
+      sim.applyCommand({ type: 'gene', id: a.id, gene: 1, value: 0.95 });
+      return { sim, id: a.id };
+    };
+    const { sim, id } = mk();
+    expect(sim.byId.get(id)!.genes[1]).toBe(0.95);
+    expect(sim.s.people.get(id)!.genes[1]).toBe(0.95);
+    expect(sim.s.events.some((e) => e.type === 'divine' && e.s === 'gene' && e.a === id)).toBe(true);
+    // Out-of-range edits are refused.
+    sim.applyCommand({ type: 'gene', id, gene: 1, value: 7 });
+    sim.applyCommand({ type: 'gene', id, gene: 99, value: 0.5 });
+    expect(sim.byId.get(id)!.genes[1]).toBe(0.95);
+    expect(sim.byId.get(id)!.genes.length).toBe(13);
+    // Same edit at the same tick gives the same world.
+    const a = mk().sim, b = mk().sim;
+    run(a, 300); run(b, 300);
+    expect(a.hash()).toBe(b.hash());
+  });
+});

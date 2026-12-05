@@ -25,6 +25,7 @@ export type Command =
   | { type: 'smite'; x: number; y: number; r: number }
   | { type: 'heal'; x: number; y: number; r: number }
   | { type: 'terrain'; x: number; y: number; r: number; delta: number }
+  | { type: 'gene'; id: number; gene: number; value: number }
   | { type: 'possess'; id: number }
   | { type: 'release' }
   | { type: 'mortal'; do: MortalDo; dx?: number; dy?: number };
@@ -86,6 +87,16 @@ export function applyCommand(sim: Simulation, cmd: Command) {
   const s = sim.s;
   const world = s.world;
   const { w, h } = world;
+  if (cmd.type === 'gene') {
+    // Rewrite one inherited trait of one living person. Their body changes at once; their children inherit the new value.
+    const a = sim.byId.get(cmd.id);
+    if (!a || !(cmd.gene >= 0 && cmd.gene < a.genes.length) || !(cmd.value >= 0 && cmd.value <= 1)) return;
+    a.genes[cmd.gene] = cmd.value;
+    const rec = s.people.get(a.id);
+    if (rec) rec.genes[cmd.gene] = cmd.value;
+    quiet(sim, { t: s.tick, type: 'divine', s: 'gene', a: a.id, an: a.name, x: a.x, y: a.y });
+    return;
+  }
   if (cmd.type === 'possess') { possess(sim, cmd.id); return; }
   if (cmd.type === 'release') { release(sim); return; }
   if (cmd.type === 'mortal') { mortalAct(sim, cmd.do, cmd.dx, cmd.dy); return; }

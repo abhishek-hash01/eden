@@ -67,6 +67,7 @@ type Tab = 'life' | 'mind' | 'memory' | 'family' | 'genes';
 
 function Inspector({ game, d }: { game: Game; d: InspectData }) {
   const [tabRaw, setTab] = useState<Tab>('life');
+  const [editGenes, setEditGenes] = useState(false);
   const tab: Tab = !d.alive && (tabRaw === 'life' || tabRaw === 'mind' || tabRaw === 'memory') ? 'family' : tabRaw;
   const tabs: Tab[] = d.alive ? ['life', 'mind', 'memory', 'family', 'genes'] : ['family', 'genes'];
   const stage = d.age < 2 ? 'Infant' : d.age < 9 ? 'Child' : d.age < d.maturity ? 'Youth' : d.age < 50 ? 'Adult' : 'Elder';
@@ -161,7 +162,16 @@ function Inspector({ game, d }: { game: Game; d: InspectData }) {
       {tab === 'genes' && (
         <div class="tab-body">
           <div class="muted small">Inherited from both parents with small mutations. Expected lifespan {Math.round(d.lifespan)} years.</div>
-          {d.genes.map((v, i) => <Bar label={GENE_NAMES[i]} v={v} color={i >= 10 ? '#8d93a8' : '#8fb7d9'} />)}
+          {!editGenes && d.genes.map((v, i) => <Bar label={GENE_NAMES[i]} v={v} color={i >= 10 ? '#8d93a8' : '#8fb7d9'} />)}
+          {editGenes && d.alive && d.genes.map((v, i) => (
+            <div class="bar">
+              <span class="bar-label">{GENE_NAMES[i]}</span>
+              <input class="gene-in" type="range" min="0" max="1" step="0.01" value={v} onChange={(e) => game.command({ type: 'gene', id: d.id, gene: i, value: Number((e.target as HTMLInputElement).value) })} />
+              <span class="num">{Math.round(v * 100)}</span>
+            </div>
+          ))}
+          {d.alive && <button class="descend" style={{ marginTop: '8px' }} onClick={() => setEditGenes(!editGenes)}>{editGenes ? 'Done' : 'Rewrite their genes'}</button>}
+          {editGenes && <div class="muted small" style={{ marginTop: '6px' }}>Changes take effect in this person at once and are inherited by children conceived from now on. Every trait has a cost: see how their needs change.</div>}
         </div>
       )}
     </div>
