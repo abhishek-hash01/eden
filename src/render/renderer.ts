@@ -483,7 +483,7 @@ export class Renderer {
     // Settlement names.
     if (this.showLabels && z >= 0.45 && z <= 7) {
       const fs = Math.round(Math.min(26, Math.max(12, 9 + z * 3)) * (pixelRatio()) * 0.8);
-      ctx.font = `600 ${fs}px "Palatino Linotype", Palatino, Georgia, serif`;
+      ctx.font = `600 ${fs}px Inter, "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       for (const s of this.settlements) {
         if (s.x < tx0 - 10 || s.x > tx1 + 10 || s.y < ty0 - 10 || s.y > ty1 + 10) continue;

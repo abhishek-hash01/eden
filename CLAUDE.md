@@ -26,7 +26,7 @@ Browser god-sim / artificial-life sandbox. Full plan and milestone gates: `docs/
 - `src/sim/` engine (world, agents, systems, `sim.ts`)
 - `src/worker/` Web Worker host + message protocol
 - `src/render/` two views of the same data, no external assets: `renderer.ts` (Canvas2D pixel-art map, owns camera and frame data) and `view3d.ts` (raw WebGL2, no library; drawn on `#world3d` with a 2D overlay `#overlay3d`, while the invisible `#world` canvas keeps receiving input). `Renderer.mode3d` switches; `screenToTile`, `pan`, `zoomAt`, `pickAt` delegate. The 3D camera reuses `cam {x, y, zoom}` plus `view3d.yaw/pitch`
-- `src/ui/` Preact panels: `App.tsx` (HUD, inspector, chronicle, timelines, new world) and `Screens.tsx` (start screen, guide, let time pass and its summary, the god's following, charts)
+- `src/ui/` Preact panels: `App.tsx` (HUD, inspector, chronicle, timelines, new world) and `Screens.tsx` (start screen, guide, let time pass and its summary, the god's following, charts). Type: two faces shipped with the game in `src/ui/fonts/` (Latin subsets, licences in `public/licenses/`), never loaded from another site. Inter (`--sans`) for everything, Spectral (`--serif`) only for the EDEN title, chronicle lines and the ticker; sizes come from the `--t-*` steps in `style.css`, labels are sentence case, no all-caps
 - `public/` web manifest, icons and `sw.js` (registered only in the built game; network first for the page, cache first for hashed assets)
 - `experiments/` headless experiment runner, `tests/` Vitest
 - `scripts/record/` filming and cutting scripts (no part of the game), `.github/workflows/pages.yml` tests, builds and publishes `dist/` to GitHub Pages on every push to `main`

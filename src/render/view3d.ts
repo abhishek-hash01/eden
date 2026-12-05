@@ -669,7 +669,7 @@ export class View3D {
     // Settlement names.
     if (h.showLabels && h.cam.zoom >= 0.45 && h.cam.zoom <= 9) {
       const fs = Math.round(Math.min(26, Math.max(12, 9 + h.cam.zoom * 3)) * dpr * 0.8);
-      o.font = `600 ${fs}px "Palatino Linotype", Palatino, Georgia, serif`;
+      o.font = `600 ${fs}px Inter, "Segoe UI", system-ui, sans-serif`;
       o.textAlign = 'center';
       for (const s of h.settlements) {
         const p = this.project(s.x + 0.5, this.heightAt(s.x + 0.5, s.y + 0.5) + 3.2, s.y + 0.5);

@@ -33,4 +33,4 @@ Built in one sitting of about three hours with Claude Code (Claude Fable 5.2), f
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`. The two typefaces shipped with the game, Inter and Spectral, are under the SIL Open Font License; their licence texts are in `public/licenses/`.
